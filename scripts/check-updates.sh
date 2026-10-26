@@ -16,9 +16,11 @@ MAJOR="$(sed -E 's/^v([0-9]+)\..*/\1/' <<<"$FRAPPE_REF")"
 
 # Highest vX.Y.Z tag of a git repo, optionally limited to a major version.
 latest_tag() {
-  local url="$1" major="${2:-}"
-  git ls-remote --tags --refs "$url" "v${major}${major:+.}*" \
-    | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
+  local url="$1" major="${2:-}" tag
+  tag="$(git ls-remote --tags --refs "$url" "v${major}${major:+.}*" \
+    | sed 's|.*refs/tags/||' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)"
+  [ -n "$tag" ] || { echo "no v${major}${major:+.}x.y release tag found in $url" >&2; exit 1; }
+  echo "$tag"
 }
 
 # Docker Hub: highest vX.Y.Z tag, or the digest of a named tag.
@@ -42,7 +44,8 @@ new[frappe]="$(latest_tag https://github.com/frappe/frappe "$MAJOR")"
 while read -r app url ref; do
   cur[$app]="$ref"
   # Apps pinned to a branch (no release tags upstream) follow that branch; nothing to bump.
-  if [[ "$ref" =~ ^v[0-9]+\. ]]; then new[$app]="$(latest_tag "$url" "$MAJOR")"; else new[$app]="$ref"; fi
+  # Tagged apps stay within their own major (erpnext follows frappe's; arabic_translations is v0).
+  if [[ "$ref" =~ ^v([0-9]+)\. ]]; then new[$app]="$(latest_tag "$url" "${BASH_REMATCH[1]}")"; else new[$app]="$ref"; fi
 done < <(python3 -c '
 import json
 for a in json.load(open("'"$ROOT"'/apps.json")):
@@ -57,11 +60,11 @@ new[build_image]="$(hub frappe/build "version-$MAJOR")"
 cur[base_image]="${BASE_IMAGE##*@}"
 new[base_image]="$(hub frappe/base "version-$MAJOR")"
 
-printf '%-14s %-24s %-24s\n' component pinned latest
+printf '%-32s %-24s %-24s\n' component pinned latest
 updates=0
 for k in frappe $(python3 -c 'import json; print(" ".join(a["url"].rstrip("/").rsplit("/",1)[-1] for a in json.load(open("'"$ROOT"'/apps.json"))))') frappe_docker bench_image build_image base_image; do
   mark=""; [ "${cur[$k]}" != "${new[$k]}" ] && { mark="  <- update"; updates=1; }
-  printf '%-14s %-24.24s %-24.24s%s\n' "$k" "${cur[$k]}" "${new[$k]}" "$mark"
+  printf '%-32s %-24.24s %-24.24s%s\n' "$k" "${cur[$k]}" "${new[$k]}" "$mark"
 done
 
 [ "$updates" = 1 ] || { echo "Everything is at the latest v$MAJOR release."; exit 0; }

@@ -57,6 +57,16 @@ check_ref() {
 }
 
 # --- bench --------------------------------------------------------------------------------
+# A new bench image can bring a new Python patch release (3.14.8 -> 3.14.9) and drop the old
+# one, which leaves the venv's python symlink dangling. Same minor version: repoint the venv.
+if [ -f "$BENCH_DIR/env/pyvenv.cfg" ] && [ ! -x "$BENCH_DIR/env/bin/python" ]; then
+  venv_minor="$(sed -n 's/^version\(_info\)\{0,1\} = \([0-9]*\.[0-9]*\).*/\2/p' "$BENCH_DIR/env/pyvenv.cfg")"
+  if [ "$venv_minor" = "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" ]; then
+    echo "==> repointing the bench virtualenv to $(python3 --version)"
+    rm -f "$BENCH_DIR"/env/bin/python "$BENCH_DIR"/env/bin/python3 "$BENCH_DIR/env/bin/python$venv_minor"
+    python3 -m venv --upgrade "$BENCH_DIR/env"
+  fi
+fi
 if [ -d "$BENCH_DIR" ] && [ ! -x "$BENCH_DIR/env/bin/python" ]; then
   die "$BENCH_DIR exists but has no virtualenv (interrupted init?). Remove it and re-run."
 fi
@@ -129,7 +139,9 @@ PY
 fi
 
 if [ "$CHANGED" = 1 ]; then
-  bench setup requirements
+  # Not the custom app: it is a symlink without .git, which `bench setup requirements` can't
+  # read, and its pip install -e above already covers it.
+  bench setup requirements $(grep -vx "$CUSTOM_APP" sites/apps.txt)
   bench build
 fi
 
