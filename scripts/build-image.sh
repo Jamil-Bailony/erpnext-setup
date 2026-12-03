@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the release image from versions.env + apps.json + apps/<CUSTOM_APP>.
+# Build the release image from versions.env + apps.json + apps/<CUSTOM_APPS>.
 #
 #   scripts/build-image.sh                         # local, this machine's arch: erp:<repo-sha>
 #   PLATFORM=linux/arm64 scripts/build-image.sh    # cross-build (needs QEMU; slow)
@@ -29,7 +29,7 @@ docker buildx build \
   --build-arg "BUILD_IMAGE=$BUILD_IMAGE" \
   --build-arg "BASE_IMAGE=$BASE_IMAGE" \
   --build-arg "FRAPPE_REF=$FRAPPE_REF" \
-  --build-arg "CUSTOM_APP=$CUSTOM_APP" \
+  --build-arg "CUSTOM_APPS=$CUSTOM_APPS" \
   --build-arg "REPO_REV=$rev" \
   --label "org.opencontainers.image.revision=$rev" \
   --label "erp.frappe.ref=$FRAPPE_REF" \

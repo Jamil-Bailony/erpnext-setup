@@ -92,7 +92,7 @@ jobs:
         run: |
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/erp" >> "$GITHUB_ENV"
           echo "REPO_REV=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          grep -E '^(FRAPPE_REF|BUILD_IMAGE|BASE_IMAGE|CUSTOM_APP)=' versions.env >> "$GITHUB_ENV"
+          grep -E '^(FRAPPE_REF|BUILD_IMAGE|BASE_IMAGE|CUSTOM_APPS)=' versions.env >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -113,7 +113,7 @@ jobs:
             BUILD_IMAGE=${{ env.BUILD_IMAGE }}
             BASE_IMAGE=${{ env.BASE_IMAGE }}
             FRAPPE_REF=${{ env.FRAPPE_REF }}
-            CUSTOM_APP=${{ env.CUSTOM_APP }}
+            CUSTOM_APPS=${{ env.CUSTOM_APPS }}
             REPO_REV=${{ env.REPO_REV }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -221,7 +221,7 @@ jobs:
           ADMIN_PASSWORD="$(openssl rand -hex 16)" deploy/deploy.sh init ci "$IMAGE_REF" 2>&1 | tee -a "$RUNNER_TEMP/verify.log"
           # Like the Pi's first deploy: the site lacks the custom app and the sites volume still
           # has an older apps.txt without it. deploy must fix both.
-          app="$(sed -n 's/^CUSTOM_APP=//p' versions.env)"
+          app="$(sed -n 's/^CUSTOM_APPS=//p' versions.env | cut -d, -f1)"
           deploy/dc ci exec -T backend bench --site ci.localhost uninstall-app "$app" --yes --no-backup
           deploy/dc ci exec -T backend bash -c "grep -vx $app sites/apps.txt > /tmp/apps.txt; cp /tmp/apps.txt sites/apps.txt"
           deploy/deploy.sh deploy ci "$IMAGE_REF" 2>&1 | tee -a "$RUNNER_TEMP/verify.log"
@@ -237,7 +237,7 @@ jobs:
             for font in $(ls apps/$1/$1/public/fonts/*.woff2); do
               curl -fsS -o /dev/null "http://frontend:8080/assets/$1/fonts/$(basename $font)" && echo "served $(basename $font)"
             done
-          ' _ "$(sed -n 's/^CUSTOM_APP=//p' versions.env)"
+          ' _ "$(sed -n 's/^CUSTOM_APPS=//p' versions.env | cut -d, -f1)"
 
       - name: Logs on failure
         if: failure()

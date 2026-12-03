@@ -52,7 +52,7 @@ Usage: ./dev <command> [args]
   shell              bash in the frappe container
   console            bench console for the site
   mariadb            mariadb shell for the site
-  test [args]        bench run-tests on the test site ($TEST_SITE), e.g. ./dev test --app $CUSTOM_APP
+  test [args]        bench run-tests on the test site ($TEST_SITE), e.g. ./dev test --app erp_custom
   meta <DocType> [-a] [-l]   compact field list of a DocType (-a layout breaks, -l workflows,
                      property setters, child tables, linked from); a partial name lists matches
   run <file.py>      run a Python file against $SITE with frappe connected, then commit
@@ -65,7 +65,7 @@ Usage: ./dev <command> [args]
                      accounts off and sets Administrator's password to the dev one
   reset              erase all data of $SITE and recreate it empty (backup kept, test site untouched)
   destroy            remove containers, volumes and development/frappe-bench (asks first;
-                     apps/$CUSTOM_APP is part of this repo and is not touched)
+                     apps/* are part of this repo and is not touched)
   status             containers, app versions and site ping
 
 Site: http://$SITE:$WEB_PORT (Administrator / admin). Mail: http://localhost:${DEV_MAIL_PORT:-8026}
@@ -178,7 +178,7 @@ MSG
     echo "Fresh $SITE ready; backup in $BACKUP. Run the setup wizard at http://$SITE:$WEB_PORT." ;;
   destroy)
     echo "This removes the dev containers, the database and mail volumes, and development/frappe-bench"
-    echo "(bench, sites, Frappe/ERPNext checkouts). apps/$CUSTOM_APP and the rest of this repo stay."
+    echo "(bench, sites, Frappe/ERPNext checkouts). apps/ and the rest of this repo stay."
     confirm destroy
     compose down -v --remove-orphans
     # Files were written by the container's user; remove them through a container in case the uid differs.

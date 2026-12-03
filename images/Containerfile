@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
-# ERP release image: Frappe + apps.json apps + our custom app (apps/<CUSTOM_APP>).
+# ERP release image: Frappe + apps.json apps + our apps (apps/<app> for each of CUSTOM_APPS).
 # Build with scripts/build-image.sh or CI (context = repo root, see .dockerignore).
 #
 # Derived from frappe_docker images/layered/Containerfile. Differences:
 # - Frappe pinned by git tag (FRAPPE_REF); base/build images pinned by digest.
 # - apps.json holds only public repos, so it is copied in, not passed as a secret.
-# - The custom app comes from this repo, so the build needs no git credentials.
+# - Our apps come from this repo, so the build needs no git credentials.
 # - versions.json records the exact commit of every app in the image.
 # - nginx template re-resolves backend/websocket IPs (see images/nginx/).
 #
@@ -46,33 +46,37 @@ RUN bench init \
 
 WORKDIR /home/frappe/frappe-bench
 
-# Stage 2: install the custom app on top, then collect every file it added or changed
-# (newer than a marker) into /tmp/delta. Only this stage depends on apps/ and REPO_REV.
+# Stage 2: install our apps (CUSTOM_APPS, comma-separated, in order) on top, then collect every
+# file they added or changed (newer than a marker) into /tmp/delta. Only this stage depends on
+# apps/ and REPO_REV.
 FROM bench AS custom
 
-ARG CUSTOM_APP
+ARG CUSTOM_APPS
 ARG REPO_REV=unknown
 
-COPY --chown=frappe:frappe apps/${CUSTOM_APP} /opt/frappe/${CUSTOM_APP}
+COPY --chown=frappe:frappe apps /opt/frappe/custom-apps
 COPY images/check-assets.py /opt/frappe/check-assets.py
 
-# bench get-app only takes git repos, so wrap the copied app in a throwaway one.
+# bench get-app only takes git repos, so wrap each copied app in a throwaway one.
 RUN touch /tmp/before && sleep 1 \
-  && git -C /opt/frappe/${CUSTOM_APP} init -q -b main \
-  && git -C /opt/frappe/${CUSTOM_APP} add -A \
-  && git -C /opt/frappe/${CUSTOM_APP} -c user.name=build -c user.email=build@localhost commit -q -m "${REPO_REV}" \
-  && bench get-app /opt/frappe/${CUSTOM_APP} \
+  && for app in $(echo "${CUSTOM_APPS}" | tr , ' '); do \
+       git -C /opt/frappe/custom-apps/$app init -q -b main \
+       && git -C /opt/frappe/custom-apps/$app add -A \
+       && git -C /opt/frappe/custom-apps/$app -c user.name=build -c user.email=build@localhost commit -q -m "${REPO_REV}" \
+       && bench get-app /opt/frappe/custom-apps/$app \
+       || exit 1; \
+     done \
   && echo "{}" > sites/common_site_config.json \
-  && { cat /opt/frappe/app-versions.txt; printf '%s %s %s\n' "${CUSTOM_APP}" "${REPO_REV}" "repo"; } \
+  && { cat /opt/frappe/app-versions.txt; for app in $(echo "${CUSTOM_APPS}" | tr , ' '); do printf '%s %s %s\n' "$app" "${REPO_REV}" "repo"; done; } \
      | python3 -c 'import json,sys; print(json.dumps({a: {"commit": c, "describe": d} for a, c, d in (l.split() for l in sys.stdin)}, indent=2))' \
        > versions.json \
   && cat versions.json \
-  && python3 /opt/frappe/check-assets.py sites ${CUSTOM_APP} \
-  && rm -rf apps/${CUSTOM_APP}/.git \
+  && python3 /opt/frappe/check-assets.py sites ${CUSTOM_APPS} \
+  && for app in $(echo "${CUSTOM_APPS}" | tr , ' '); do rm -rf apps/$app/.git; done \
   && mkdir /tmp/delta \
   && find . \( -type f -o -type l \) -newer /tmp/before -print0 | xargs -0 cp -P --parents -t /tmp/delta \
   && chmod -R g=u /tmp/delta \
-  && echo "custom app layer: $(du -sh /tmp/delta | cut -f1), $(find /tmp/delta -type f | wc -l) files"
+  && echo "custom apps layer: $(du -sh /tmp/delta | cut -f1), $(find /tmp/delta -type f | wc -l) files"
 
 FROM ${BASE_IMAGE} AS backend
 
@@ -87,10 +91,10 @@ WORKDIR /home/frappe/frappe-bench
 
 # Check the merged layers (assets, and that the custom app imports), then move assets to
 # image-layer storage; the entrypoint links them into the sites volume.
-ARG CUSTOM_APP
+ARG CUSTOM_APPS
 RUN --mount=type=bind,from=custom,source=/opt/frappe/check-assets.py,target=/tmp/check-assets.py \
-  env/bin/python /tmp/check-assets.py sites ${CUSTOM_APP} && \
-  env/bin/python -c "import ${CUSTOM_APP}.hooks" && \
+  env/bin/python /tmp/check-assets.py sites ${CUSTOM_APPS} && \
+  for app in $(echo "${CUSTOM_APPS}" | tr , ' '); do env/bin/python -c "import $app.hooks" || exit 1; done && \
   cp -r /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets && \
   rm -rf /home/frappe/frappe-bench/sites/assets
 

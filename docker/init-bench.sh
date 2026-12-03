@@ -2,7 +2,7 @@
 # Idempotent dev bench setup from versions.env + apps.json. Runs inside the frappe container:
 #   ./dev init        create what is missing; warn when upstream apps drift from the pins
 #   ./dev sync        same, but move drifted upstream apps to their pinned tags and migrate
-# Safe to re-run. The custom app is a symlink to /workspace/apps/<CUSTOM_APP> (this repo),
+# Safe to re-run. Our apps (CUSTOM_APPS) are symlinks to /workspace/apps/<app> (this repo),
 # so edits in the repo are live in the bench, and DocTypes saved in developer mode land there.
 set -euo pipefail
 
@@ -123,25 +123,28 @@ for a in json.load(open("/workspace/apps.json")):
     print(a["url"], a["branch"])
 ')
 
-# The custom app lives in this repo; link it instead of cloning (what `get-app --soft-link`
-# does, without needing the app to be its own git repo).
-[ -e "apps/$CUSTOM_APP" ] || ln -s "/workspace/apps/$CUSTOM_APP" "apps/$CUSTOM_APP"
-if ! grep -qx "$CUSTOM_APP" sites/apps.txt; then
-  bench pip install --quiet -e "apps/$CUSTOM_APP"
-  python3 - "$CUSTOM_APP" <<'PY'
+# Our apps live in this repo; link them instead of cloning (what `get-app --soft-link`
+# does, without needing each app to be its own git repo). Appended to apps.txt in order.
+CUSTOM_APP_LIST="$(tr ',' ' ' <<<"$CUSTOM_APPS")"
+for app in $CUSTOM_APP_LIST; do
+  [ -e "apps/$app" ] || ln -s "/workspace/apps/$app" "apps/$app"
+  if ! grep -qx "$app" sites/apps.txt; then
+    bench pip install --quiet -e "apps/$app"
+    python3 - "$app" <<'PY2'
 import sys
 path = "sites/apps.txt"
 apps = [a for a in open(path).read().split() if a]
 apps.append(sys.argv[1])
 open(path, "w").write("\n".join(apps) + "\n")
-PY
-  bench build --app "$CUSTOM_APP"
-fi
+PY2
+    bench build --app "$app"
+  fi
+done
 
 if [ "$CHANGED" = 1 ]; then
-  # Not the custom app: it is a symlink without .git, which `bench setup requirements` can't
-  # read, and its pip install -e above already covers it.
-  bench setup requirements $(grep -vx "$CUSTOM_APP" sites/apps.txt)
+  # Not our apps: they are symlinks without .git, which `bench setup requirements` can't
+  # read, and their pip install -e above already covers them.
+  bench setup requirements $(grep -vxF -f <(tr ' ' '\n' <<<"$CUSTOM_APP_LIST") sites/apps.txt)
   bench build
 fi
 
