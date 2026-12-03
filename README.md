@@ -39,8 +39,9 @@ Needs Docker with Compose. Everything goes through `./dev` (or VS Code "Reopen i
 | Path | What |
 |---|---|
 | `versions.env`, `apps.json` | Release pins: Frappe tag, base images, ERPNext tag, translations branch |
-| `apps/erp_custom/` | Our Frappe app |
-| `images/Containerfile` | Release image (Frappe + ERPNext + erp_custom) |
+| `apps/erp_custom/` | Our Frappe app: UI, fonts, site tweaks |
+| `apps/mandoob/` | Van sales product: offline rep app, sync, settlement, Telegram bot ([docs](docs/mandoob-mvp.md)) |
+| `images/Containerfile` | Release image (Frappe + ERPNext + our apps in `CUSTOM_APPS`) |
 | `images/nginx/` | nginx template with the stale-IP (502) fix |
 | `images/check-assets.py` | Fails the build if built CSS/JS don't match the manifest |
 | `dev`, `docker/` | Development stack and bench setup (`./dev help`) |

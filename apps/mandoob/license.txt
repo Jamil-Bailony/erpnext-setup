@@ -1,0 +1,3 @@
+Copyright (c) 2026 Jamil Bailony. All rights reserved.
+
+Proprietary. Runs on Frappe (MIT) and ERPNext (GPLv3); see their licenses.

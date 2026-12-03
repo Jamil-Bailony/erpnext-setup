@@ -5,8 +5,10 @@ Read README.md (dev workflow, layout) and docs/deployment.md (build and deploy) 
 
 ## Rules
 
-- Every customisation goes into `apps/erp_custom` (hooks, CSS/JS bundles, fixtures, patches,
-  DocTypes). No `sed` patches on upstream apps in the image build, no third-party themes.
+- Every customisation goes into our apps under `apps/` (listed in `CUSTOM_APPS` in versions.env):
+  `erp_custom` for site UI (fonts, RTL, site-specific tweaks), `mandoob` for the van sales
+  product (see docs/mandoob-mvp.md). No `sed` patches on upstream apps in the image build, no
+  third-party themes.
 - Never run `bench build` in a deployed container. Assets are built into the image; the
   Containerfile checks the manifest (`images/check-assets.py`).
 - Release pins live in `versions.env` and `apps.json` only. Bump both together

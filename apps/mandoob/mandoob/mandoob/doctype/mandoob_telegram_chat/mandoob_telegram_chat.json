@@ -1,0 +1,114 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-03 04:00:00.000000",
+ "modified": "2026-12-03 04:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "name": "Mandoob Telegram Chat",
+ "module": "Mandoob",
+ "custom": 0,
+ "engine": "InnoDB",
+ "issingle": 0,
+ "istable": 0,
+ "editable_grid": 1,
+ "description": "",
+ "field_order": [
+  "chat_id",
+  "telegram_name",
+  "user",
+  "enabled",
+  "column_break_1",
+  "link_code",
+  "code_expires",
+  "linked_on",
+  "state"
+ ],
+ "fields": [
+  {
+   "fieldname": "chat_id",
+   "fieldtype": "Data",
+   "label": "Chat ID",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "telegram_name",
+   "fieldtype": "Data",
+   "label": "Telegram Name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "description": "Linked account. Set by the user entering the link code, or here by a manager.",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "link_code",
+   "fieldtype": "Data",
+   "label": "Link Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_expires",
+   "fieldtype": "Datetime",
+   "label": "Code Expires",
+   "read_only": 1
+  },
+  {
+   "fieldname": "linked_on",
+   "fieldtype": "Datetime",
+   "label": "Linked On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Small Text",
+   "label": "Conversation State",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 0,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "submit": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "links": [],
+ "index_web_pages_for_search": 0,
+ "autoname": "field:chat_id",
+ "naming_rule": "By fieldname",
+ "title_field": "telegram_name",
+ "show_title_field_in_link": 0
+}

@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-03 04:00:00.000000",
+ "modified": "2026-12-03 04:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "name": "Mandoob Settings",
+ "module": "Mandoob",
+ "custom": 0,
+ "engine": "InnoDB",
+ "issingle": 1,
+ "istable": 0,
+ "editable_grid": 1,
+ "description": "",
+ "field_order": [
+  "offline_section",
+  "max_offline_days",
+  "telegram_section",
+  "telegram_enabled",
+  "telegram_mode",
+  "telegram_bot_token",
+  "telegram_bot_username",
+  "column_break_tg",
+  "daily_summary_hour",
+  "telegram_webhook_secret",
+  "telegram_update_offset",
+  "last_summary_date"
+ ],
+ "fields": [
+  {
+   "fieldname": "offline_section",
+   "fieldtype": "Section Break",
+   "label": "Offline"
+  },
+  {
+   "fieldname": "max_offline_days",
+   "fieldtype": "Int",
+   "label": "Max Days Without Sync",
+   "default": "7",
+   "reqd": 1,
+   "description": "After this many days without a successful sync, the app stops new sales until it syncs."
+  },
+  {
+   "fieldname": "telegram_section",
+   "fieldtype": "Section Break",
+   "label": "Telegram Bot"
+  },
+  {
+   "fieldname": "telegram_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Telegram Bot",
+   "default": "0"
+  },
+  {
+   "fieldname": "telegram_mode",
+   "fieldtype": "Select",
+   "label": "Update Mode",
+   "options": "Polling\nWebhook",
+   "default": "Polling",
+   "description": "Polling works without a public address (LAN, VPN). Webhook needs public HTTPS."
+  },
+  {
+   "fieldname": "telegram_bot_token",
+   "fieldtype": "Password",
+   "label": "Bot Token",
+   "length": 200
+  },
+  {
+   "fieldname": "telegram_bot_username",
+   "fieldtype": "Data",
+   "label": "Bot Username",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_tg",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "daily_summary_hour",
+   "fieldtype": "Int",
+   "label": "Daily Summary Hour",
+   "default": "20",
+   "description": "Hour (0-23, site time) to send managers the day's van sales summary."
+  },
+  {
+   "fieldname": "telegram_webhook_secret",
+   "fieldtype": "Data",
+   "label": "Webhook Secret",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "telegram_update_offset",
+   "fieldtype": "Int",
+   "label": "Update Offset",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "last_summary_date",
+   "fieldtype": "Date",
+   "label": "Last Summary Sent",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1,
+   "submit": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "links": [],
+ "index_web_pages_for_search": 0
+}
