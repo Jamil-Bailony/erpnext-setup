@@ -1,0 +1,41 @@
+# A second site of the same bench on its own port: one more nginx frontend, pinned to that
+# site. Shares backend, workers, database and Redis with the main site (adds ~20 MB).
+# Enable in deploy/env/<env>.env:
+#   COMPOSE_OVERRIDES="... compose.extra-site.yaml"
+#   EXTRA_SITE_NAME=pos-test.local
+#   EXTRA_SITE_PORT=8081
+# then: deploy/dc <env> up -d --no-deps frontend-extra
+#
+# deploy.sh migrates only SITE_NAME. After a deploy, migrate the extra site yourself:
+#   deploy/dc <env> exec backend bench --site "$EXTRA_SITE_NAME" migrate
+
+services:
+  frontend-extra:
+    image: ${CUSTOM_IMAGE:?run through deploy/dc}:${CUSTOM_TAG:?run through deploy/dc}
+    pull_policy: ${PULL_POLICY:-never}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: ${HOST_PLATFORM:?run through deploy/dc}
+    command:
+      - nginx-entrypoint.sh
+    environment:
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      NGINX_LISTEN_PORT: 8080
+      FRAPPE_SITE_NAME_HEADER: ${EXTRA_SITE_NAME:?set EXTRA_SITE_NAME}
+      UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
+      UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
+      UPSTREAM_REAL_IP_RECURSIVE: "off"
+      PROXY_READ_TIMEOUT: 120
+      CLIENT_MAX_BODY_SIZE: 50m
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      - backend
+      - websocket
+    ports:
+      - ${EXTRA_SITE_PORT:?set EXTRA_SITE_PORT}:8080
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
