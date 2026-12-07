@@ -1,0 +1,57 @@
+{
+ "actions": [],
+ "creation": "2026-12-07 10:00:00.000000",
+ "modified": "2026-12-07 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "name": "Mandoob Payment Method",
+ "module": "Mandoob",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 1,
+ "fields": [
+  {
+   "fieldname": "mode_of_payment",
+   "fieldtype": "Link",
+   "label": "Mode of Payment",
+   "options": "Mode of Payment",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Label in the App",
+   "in_list_view": 1,
+   "description": "e.g. نقدًا، حوالة بنكية، شام كاش"
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Account",
+   "in_list_view": 1,
+   "description": "Where this rep's money goes, e.g. the rep's own cash account. Empty: the Mode of Payment's account."
+  },
+  {
+   "fieldname": "needs_reference",
+   "fieldtype": "Check",
+   "label": "Ask for Reference No.",
+   "in_list_view": 1,
+   "description": "For transfers: the transfer number"
+  }
+ ],
+ "field_order": [
+  "mode_of_payment",
+  "label",
+  "account",
+  "needs_reference"
+ ],
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "links": []
+}

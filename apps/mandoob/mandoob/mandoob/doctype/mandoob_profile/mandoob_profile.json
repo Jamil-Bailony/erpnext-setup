@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 0,
  "creation": "2026-12-03 04:00:00.000000",
- "modified": "2026-12-03 04:00:00.000000",
+ "modified": "2026-12-07 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -19,6 +19,7 @@
   "full_name",
   "enabled",
   "sales_person",
+  "rep_type",
   "column_break_1",
   "company",
   "warehouse",
@@ -30,9 +31,24 @@
   "column_break_2",
   "allow_credit",
   "allow_rate_change",
+  "permissions_section",
+  "allow_orders",
+  "allow_sell_without_stock",
+  "allow_returns",
+  "column_break_perm",
+  "show_warehouse_stock",
+  "hide_van_stock",
+  "max_discount_percent",
+  "return_warehouse",
+  "payments_section",
+  "payment_methods",
   "customers_section",
   "territory",
-  "customer_group"
+  "customer_group",
+  "route_section",
+  "route",
+  "delivery_section",
+  "default_delivery_user"
  ],
  "fields": [
   {
@@ -65,6 +81,15 @@
    "options": "Sales Person"
   },
   {
+   "fieldname": "rep_type",
+   "fieldtype": "Select",
+   "label": "Rep Type",
+   "options": "Van Sales\nOrder Taking\nDelivery",
+   "default": "Van Sales",
+   "reqd": 1,
+   "description": "Van Sales: sells from the van's stock. Order Taking: takes orders for the warehouse to prepare (no van). Delivery: delivers prepared orders and collects."
+  },
+  {
    "fieldname": "column_break_1",
    "fieldtype": "Column Break"
   },
@@ -80,15 +105,18 @@
    "fieldtype": "Link",
    "label": "Van Warehouse",
    "options": "Warehouse",
-   "reqd": 1,
-   "description": "The van's own warehouse. Sales reduce its stock; load it with a Material Transfer.",
-   "in_list_view": 1
+   "reqd": 0,
+   "description": "The van's own warehouse (Van Sales and Delivery). Sales reduce its stock; load it with a Material Transfer.",
+   "in_list_view": 1,
+   "mandatory_depends_on": "eval:doc.rep_type!='Order Taking'",
+   "depends_on": "eval:doc.rep_type!='Order Taking'"
   },
   {
    "fieldname": "source_warehouse",
    "fieldtype": "Link",
-   "label": "Load From Warehouse",
-   "options": "Warehouse"
+   "label": "Main Warehouse",
+   "options": "Warehouse",
+   "description": "Loads come from here, orders are prepared from here, and its stock is shown to the rep."
   },
   {
    "fieldname": "selling_section",
@@ -105,7 +133,7 @@
   {
    "fieldname": "mode_of_payment",
    "fieldtype": "Link",
-   "label": "Cash Mode of Payment",
+   "label": "Default Cash Mode of Payment",
    "options": "Mode of Payment",
    "reqd": 1
   },
@@ -132,6 +160,71 @@
    "default": "0"
   },
   {
+   "fieldname": "permissions_section",
+   "fieldtype": "Section Break",
+   "label": "Permissions"
+  },
+  {
+   "fieldname": "allow_orders",
+   "fieldtype": "Check",
+   "label": "Can Take Orders",
+   "default": "1",
+   "description": "Orders (Sales Orders) go to the main warehouse for preparation and delivery."
+  },
+  {
+   "fieldname": "allow_sell_without_stock",
+   "fieldtype": "Check",
+   "label": "Sell Beyond Van Stock",
+   "description": "Van Sales: what the van lacks is recorded as an order from the main warehouse."
+  },
+  {
+   "fieldname": "allow_returns",
+   "fieldtype": "Check",
+   "label": "Can Take Returns",
+   "default": "1"
+  },
+  {
+   "fieldname": "column_break_perm",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "show_warehouse_stock",
+   "fieldtype": "Check",
+   "label": "Show Main Warehouse Stock",
+   "default": "1"
+  },
+  {
+   "fieldname": "hide_van_stock",
+   "fieldtype": "Check",
+   "label": "Hide Van Stock"
+  },
+  {
+   "fieldname": "max_discount_percent",
+   "fieldtype": "Float",
+   "label": "Max Discount %",
+   "default": "0",
+   "description": "0: no discounts."
+  },
+  {
+   "fieldname": "return_warehouse",
+   "fieldtype": "Link",
+   "label": "Returns Warehouse",
+   "options": "Warehouse",
+   "description": "Empty: the van warehouse, or the main warehouse."
+  },
+  {
+   "fieldname": "payments_section",
+   "fieldtype": "Section Break",
+   "label": "Payment Methods"
+  },
+  {
+   "fieldname": "payment_methods",
+   "fieldtype": "Table",
+   "label": "Payment Methods",
+   "options": "Mandoob Payment Method",
+   "description": "Cash and transfer methods the rep can record (cash, bank transfer, Sham Cash...). Give the rep his own accounts to know what he holds. Empty: only the default cash mode."
+  },
+  {
    "fieldname": "customers_section",
    "fieldtype": "Section Break",
    "label": "Customers"
@@ -148,6 +241,30 @@
    "fieldtype": "Link",
    "label": "Group for New Customers",
    "options": "Customer Group"
+  },
+  {
+   "fieldname": "route_section",
+   "fieldtype": "Section Break",
+   "label": "Route (خط السير)"
+  },
+  {
+   "fieldname": "route",
+   "fieldtype": "Table",
+   "label": "Route Stops",
+   "options": "Mandoob Route Stop",
+   "description": "Which shops to visit on which day, in order. Shops on the route are sent to the app even outside the territory."
+  },
+  {
+   "fieldname": "delivery_section",
+   "fieldtype": "Section Break",
+   "label": "Delivery"
+  },
+  {
+   "fieldname": "default_delivery_user",
+   "fieldtype": "Link",
+   "label": "Deliver Orders With",
+   "options": "User",
+   "description": "Orders taken by this rep are assigned to this delivery rep. Can be changed on each Sales Order."
   }
  ],
  "permissions": [

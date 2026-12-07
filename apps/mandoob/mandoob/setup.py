@@ -61,6 +61,21 @@ def _trace_fields(insert_after):
 CUSTOM_FIELDS = {
 	"Sales Invoice": _trace_fields("remarks"),
 	"Payment Entry": _trace_fields("remarks"),
+	"Sales Order": [
+		*_trace_fields("terms"),
+		{
+			"fieldname": "mandoob_delivery_user",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Deliver With (Rep)",
+			"insert_after": "mandoob_client_id",
+			"in_standard_filter": 1,
+			"in_list_view": 1,
+			"no_copy": 1,
+			"allow_on_submit": 1,
+			"description": "The delivery rep who sees this order in the van app.",
+		},
+	],
 	"Customer": [
 		{
 			"fieldname": "mandoob_client_id",
@@ -71,6 +86,17 @@ CUSTOM_FIELDS = {
 			"no_copy": 1,
 			"hidden": 1,
 		},
+		{
+			"fieldname": "mandoob_location_section",
+			"fieldtype": "Section Break",
+			"label": "Shop Location (Van App)",
+			"insert_after": "mandoob_client_id",
+			"collapsible": 1,
+		},
+		{"fieldname": "mandoob_latitude", "fieldtype": "Float", "label": "Latitude", "precision": "6", "insert_after": "mandoob_location_section"},
+		{"fieldname": "mandoob_longitude", "fieldtype": "Float", "label": "Longitude", "precision": "6", "insert_after": "mandoob_latitude"},
+		{"fieldname": "mandoob_location_column", "fieldtype": "Column Break", "insert_after": "mandoob_longitude"},
+		{"fieldname": "mandoob_address", "fieldtype": "Small Text", "label": "Address / Directions", "insert_after": "mandoob_location_column"},
 	],
 }
 

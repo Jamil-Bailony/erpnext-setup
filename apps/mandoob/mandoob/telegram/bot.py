@@ -579,6 +579,28 @@ def send_sync_problem(log_name):
 		send(m.chat_id, text)
 
 
+def notify_new_order(doc, method=None):
+	"""Tell managers and the assigned delivery rep about an order taken in the van app."""
+	if not doc.get("mandoob_user") or not _enabled():
+		return
+	frappe.enqueue("mandoob.telegram.bot.send_new_order", queue="short", so_name=doc.name, enqueue_after_commit=True)
+
+
+def send_new_order(so_name):
+	so = frappe.get_doc("Sales Order", so_name)
+	lines = "\n".join(f"• {e(i.item_name)}: {money(i.qty)}" for i in so.items[:15])
+	text = (
+		f"🛒 <b>طلبية جديدة</b> {e(so.name)}\n"
+		f"العميل: {e(so.customer_name)}\nمن: {e(frappe.utils.get_fullname(so.mandoob_user))}\n"
+		f"التسليم: {e(so.delivery_date)} · الإجمالي: {money(so.grand_total)}\n{lines}"
+	)
+	chats = {m.chat_id for m in manager_chats()}
+	if so.mandoob_delivery_user:
+		chats |= set(frappe.get_all("Mandoob Telegram Chat", filters={"user": so.mandoob_delivery_user, "enabled": 1}, pluck="chat_id"))
+	for c in chats:
+		send(c, text)
+
+
 def send_daily_summaries():
 	"""Hourly: once a day after the configured hour, send managers the day's summary."""
 	s = settings()

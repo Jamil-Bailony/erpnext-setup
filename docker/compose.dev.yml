@@ -59,8 +59,8 @@ services:
       - ..:/workspace:cached
     working_dir: /workspace/development
     ports:
-      - "127.0.0.1:${DEV_WEB_PORT:-8001}:${DEV_WEB_PORT:-8001}"   # web
-      - "127.0.0.1:${DEV_SOCKETIO_PORT:-9001}:${DEV_SOCKETIO_PORT:-9001}"   # socketio
+      - "${DEV_BIND:-127.0.0.1}:${DEV_WEB_PORT:-8001}:${DEV_WEB_PORT:-8001}"   # web; DEV_BIND=0.0.0.0 ./dev up to open it to the LAN (phones)
+      - "${DEV_BIND:-127.0.0.1}:${DEV_SOCKETIO_PORT:-9001}:${DEV_SOCKETIO_PORT:-9001}"   # socketio
     depends_on:
       mariadb:
         condition: service_healthy

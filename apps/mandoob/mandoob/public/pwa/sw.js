@@ -4,14 +4,19 @@
 //
 // - The page /mandoob: network first (fresh session), cached copy when offline.
 // - App files under /assets/mandoob/pwa/: cache first (versioned URLs).
+// - Product images (/files/...): cache first, kept across versions.
 // - API calls: never cached; the app keeps its data in IndexedDB.
 
 const VERSION = "__VERSION__";
 const CACHE = `mandoob-${VERSION}`;
 const SHELL = "/mandoob";
+const IMAGES = "mandoob-images"; // product images, kept across versions
 const ASSETS = [
 	`/assets/mandoob/pwa/app.js?v=${VERSION}`,
 	`/assets/mandoob/pwa/db.js`,
+	`/assets/mandoob/pwa/util.js`,
+	`/assets/mandoob/pwa/core.js`,
+	`/assets/mandoob/pwa/views.js`,
 	`/assets/mandoob/pwa/style.css?v=${VERSION}`,
 	`/assets/mandoob/pwa/manifest.json`,
 	`/assets/mandoob/pwa/icon-192.png`,
@@ -22,7 +27,7 @@ self.addEventListener("install", (event) => {
 	event.waitUntil(
 		(async () => {
 			const cache = await caches.open(CACHE);
-			await Promise.all(ASSETS.map((u) => cache.add(u).catch(() => null)));
+			await Promise.all(ASSETS.map((u) => cache.add(new Request(u, { cache: "reload" })).catch(() => null)));
 			const page = await fetch(SHELL, { credentials: "same-origin" }).catch(() => null);
 			if (page && page.ok && !page.redirected) await cache.put(SHELL, page);
 			await self.skipWaiting();
@@ -57,6 +62,25 @@ self.addEventListener("fetch", (event) => {
 					return res;
 				} catch (e) {
 					return (await cache.match(SHELL)) || Response.error();
+				}
+			})()
+		);
+		return;
+	}
+
+	// Product images: cache first, so the catalog shows them offline.
+	if (url.pathname.startsWith("/files/") || url.pathname.startsWith("/private/files/")) {
+		event.respondWith(
+			(async () => {
+				const cache = await caches.open(IMAGES);
+				const hit = await cache.match(req);
+				if (hit) return hit;
+				try {
+					const res = await fetch(req);
+					if (res.ok) cache.put(req, res.clone());
+					return res;
+				} catch (e) {
+					return Response.error();
 				}
 			})()
 		);

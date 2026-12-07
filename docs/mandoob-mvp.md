@@ -1,6 +1,17 @@
 # Mandoob (مندوب): van sales MVP
 
-Status: MVP on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
+Status: v0.2 on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
+The Arabic guide ([mandoob-mvp.ar.md](mandoob-mvp.ar.md)) is the current, complete one; this file keeps the
+original brief.
+
+v0.2 adds: rep types (van sales, order taking, delivery) with permissions; weekly route; catalog
+with images, variants and van/warehouse stock; cart with line and invoice discounts (limited per
+rep); orders (Sales Order for the warehouse, assigned to a delivery rep) and deliveries (invoice
+from the order); returns against the customer's invoices at the price sold (credit note);
+payment methods per rep (cash into the rep's own cash account, bank transfer, Sham Cash with
+reference); customer statement (offline + full from the server); WhatsApp to the customer's
+number and receipt/statement as an image; shop location on the customer; install prompt;
+settlement report split into cash and transfers. Test users: see the Arabic guide, section 5.
 
 ## 1. The problem we sell against
 

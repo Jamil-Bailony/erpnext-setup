@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 0,
  "creation": "2026-12-03 04:00:00.000000",
- "modified": "2026-12-03 04:00:00.000000",
+ "modified": "2026-12-07 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -17,6 +17,8 @@
  "field_order": [
   "offline_section",
   "max_offline_days",
+  "country_code",
+  "low_stock_qty",
   "telegram_section",
   "telegram_enabled",
   "telegram_mode",
@@ -41,6 +43,19 @@
    "default": "7",
    "reqd": 1,
    "description": "After this many days without a successful sync, the app stops new sales until it syncs."
+  },
+  {
+   "fieldname": "country_code",
+   "fieldtype": "Data",
+   "label": "Country Calling Code",
+   "default": "963",
+   "description": "To open WhatsApp chats from local numbers (09xx → 9639xx)."
+  },
+  {
+   "fieldname": "low_stock_qty",
+   "fieldtype": "Float",
+   "label": "Low Stock Warning At",
+   "default": "5"
   },
   {
    "fieldname": "telegram_section",

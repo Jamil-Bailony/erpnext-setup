@@ -22,6 +22,7 @@ scheduler_events = {
 }
 
 doc_events = {
+	"Sales Order": {"on_submit": "mandoob.telegram.bot.notify_new_order"},
 	"Mandoob Sync Log": {
 		"after_insert": "mandoob.telegram.bot.notify_sync_problem",
 		"on_update": "mandoob.telegram.bot.notify_sync_problem",
