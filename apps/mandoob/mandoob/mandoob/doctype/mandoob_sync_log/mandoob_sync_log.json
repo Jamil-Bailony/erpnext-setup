@@ -29,6 +29,16 @@
   "reference_doctype",
   "reference_name",
   "error",
+  "location_section",
+  "customer",
+  "location_check",
+  "distance_m",
+  "column_break_loc",
+  "latitude",
+  "longitude",
+  "accuracy",
+  "location_time",
+  "location_status",
   "payload_section",
   "payload"
  ],
@@ -141,6 +151,70 @@
    "fieldtype": "Code",
    "label": "Payload",
    "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_section",
+   "fieldtype": "Section Break",
+   "label": "Location"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "location_check",
+   "fieldtype": "Select",
+   "label": "Location Check",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "options": "\nAt Shop\nFar From Shop\nShop Has No Location\nNo Location\nWeak Signal\nRemote"
+  },
+  {
+   "fieldname": "distance_m",
+   "fieldtype": "Int",
+   "label": "Distance From Shop (m)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_loc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "6",
+   "read_only": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "6",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accuracy",
+   "fieldtype": "Int",
+   "label": "Accuracy (m)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_time",
+   "fieldtype": "Datetime",
+   "label": "Location Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_status",
+   "fieldtype": "Data",
+   "label": "Location Problem",
    "read_only": 1
   }
  ],

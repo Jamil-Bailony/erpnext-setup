@@ -129,7 +129,6 @@ def bootstrap(device_id: str):
 			"route": [{"day": r.day, "customer": r.customer, "notes": r.notes} for r in profile.route],
 			"allow_van_sales": cint(profile.allow_van_sales) and bool(profile.warehouse) and profile.rep_type != "Order Taking",
 			"allow_delivery": cint(profile.allow_delivery) or profile.rep_type == "Delivery",
-			"allow_edit_route": cint(profile.allow_edit_route),
 			"allow_stock_requests": cint(profile.allow_stock_requests) and bool(profile.warehouse and profile.source_warehouse),
 			"allow_expenses": cint(profile.allow_expenses) and bool(settings.expense_types),
 			"allow_cash_refund": cint(profile.allow_cash_refund),
@@ -139,6 +138,14 @@ def bootstrap(device_id: str):
 				{"expense_type": t.expense_type, "max_amount": flt(t.max_amount), "needs_photo": cint(t.needs_photo)}
 				for t in settings.expense_types
 			],
+			"maps": {
+				"tiles": settings.map_tiles_url or "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+				"attribution": settings.map_attribution or "© OpenStreetMap",
+				"radius": cint(settings.location_radius) or 150,
+				"require_location": cint(settings.require_location),
+				"speed_kmh": flt(settings.avg_speed_kmh) or 25,
+				"stop_minutes": cint(settings.stop_minutes) if settings.stop_minutes is not None else 10,
+			},
 		},
 		"money": _money(profile),
 		"stock_requests": _stock_requests(profile),

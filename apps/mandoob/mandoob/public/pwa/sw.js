@@ -3,7 +3,8 @@
 // fresh cache and drops the old one.
 //
 // - The page /mandoob: network first (fresh session), cached copy when offline.
-// - App files under /assets/mandoob/pwa/: cache first (versioned URLs).
+// - App files under /assets/mandoob/pwa/ and the map library: cache first (versioned URLs).
+// - Map tiles: not cached here (the browser's own cache; tile servers forbid bulk caching).
 // - Product images (/files/...): cache first, kept across versions.
 // - API calls: never cached; the app keeps its data in IndexedDB.
 
@@ -17,6 +18,9 @@ const ASSETS = [
 	`/assets/mandoob/pwa/util.js`,
 	`/assets/mandoob/pwa/core.js`,
 	`/assets/mandoob/pwa/views.js`,
+	`/assets/mandoob/pwa/map.js`,
+	`/assets/frappe/js/lib/leaflet/leaflet.js`,
+	`/assets/frappe/js/lib/leaflet/leaflet.css`,
 	`/assets/mandoob/pwa/style.css?v=${VERSION}`,
 	`/assets/mandoob/pwa/manifest.json`,
 	`/assets/mandoob/pwa/icon-192.png`,
@@ -87,7 +91,7 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 
-	if (url.pathname.startsWith("/assets/mandoob/pwa/")) {
+	if (url.pathname.startsWith("/assets/mandoob/pwa/") || url.pathname.startsWith("/assets/frappe/js/lib/leaflet/")) {
 		event.respondWith(
 			(async () => {
 				const cache = await caches.open(CACHE);

@@ -137,6 +137,7 @@ def _run(log, op, profile, device):
 			log.status = "Failed"
 			log.error = frappe.get_traceback()[-4000:]
 		frappe.clear_messages()
+	_locate(log, op, profile)
 	log.flags.ignore_permissions = True
 	log.save() if not log.is_new() else log.insert()
 	_track_receipt_seq(device, op.get("receipt_no"))
@@ -154,6 +155,91 @@ def _result(log) -> dict:
 
 
 # --- helpers -----------------------------------------------------------------------------------
+
+
+# --- where the operation happened --------------------------------------------------------------
+
+# Operations done with the customer; others (expenses, load requests, route...) only keep the
+# position for the rep's track.
+AT_CUSTOMER = {"Invoice", "Order", "Delivery", "Return", "Payment", "Visit"}
+WEAK_SIGNAL_M = 300  # GPS accuracy worse than this proves nothing
+
+
+def distance_m(lat1, lng1, lat2, lng2) -> float:
+	"""Great-circle distance in metres."""
+	from math import asin, cos, radians, sin, sqrt
+
+	p1, p2 = radians(lat1), radians(lat2)
+	a = sin((p2 - p1) / 2) ** 2 + cos(p1) * cos(p2) * sin(radians(lng2 - lng1) / 2) ** 2
+	return 2 * 6371000 * asin(sqrt(a))
+
+
+def _op_customer(log, op):
+	d = op.get("data") or {}
+	if log.reference_doctype and log.reference_name:
+		ref = frappe.db.get_value(
+			log.reference_doctype,
+			log.reference_name,
+			["party_type", "party"] if log.reference_doctype == "Payment Entry" else ["customer"],
+			as_dict=True,
+		)
+		if ref:
+			if log.reference_doctype == "Payment Entry":
+				return ref.party if ref.party_type == "Customer" else None
+			return ref.customer
+	if d.get("customer") and frappe.db.exists("Customer", d["customer"]):
+		return d["customer"]
+
+
+def _locate(log, op, profile):
+	"""Store the device's position with the operation and compare it with the shop's location.
+
+	geo on the op: {lat, lng, accuracy, time} or {error: denied|unavailable|timeout|insecure}.
+	"""
+	geo = op.get("geo") or {}
+	d = op.get("data") or {}
+	lat, lng = flt(geo.get("lat")), flt(geo.get("lng"))
+	has_fix = bool(lat or lng)
+	log.update(
+		{
+			"latitude": lat if has_fix else None,
+			"longitude": lng if has_fix else None,
+			"accuracy": cint(geo.get("accuracy")) if has_fix else None,
+			"location_time": _client_time({"client_time": geo.get("time")}) if has_fix and geo.get("time") else None,
+			"location_status": None if has_fix else (geo.get("error") or "missing"),
+			"customer": None,
+			"location_check": None,
+			"distance_m": None,
+		}
+	)
+	if log.op_type not in AT_CUSTOMER:
+		return
+	customer = _op_customer(log, op)
+	log.customer = customer
+	if d.get("by_phone") or (log.op_type == "Payment" and _is_transfer(profile, d.get("method"))):
+		log.location_check = "Remote"
+		return
+	if not has_fix:
+		log.location_check = "No Location"
+		return
+	shop = frappe.db.get_value("Customer", customer, ["mandoob_latitude", "mandoob_longitude"], as_dict=True) if customer else None
+	if not shop or not (shop.mandoob_latitude or shop.mandoob_longitude):
+		log.location_check = "Shop Has No Location"
+		return
+	dist = distance_m(lat, lng, flt(shop.mandoob_latitude), flt(shop.mandoob_longitude))
+	log.distance_m = round(dist)
+	radius = cint(frappe.db.get_single_value("Mandoob Settings", "location_radius")) or 150
+	if dist <= radius:
+		log.location_check = "At Shop"
+	elif cint(geo.get("accuracy")) > WEAK_SIGNAL_M and dist - cint(geo.get("accuracy")) <= radius:
+		log.location_check = "Weak Signal"
+	else:
+		log.location_check = "Far From Shop"
+
+
+def _is_transfer(profile, method):
+	method = method or profile.mode_of_payment
+	return frappe.get_cached_value("Mode of Payment", method, "type") not in ("Cash", None)
 
 
 def _client_time(op):
@@ -821,8 +907,6 @@ def make_visit(op, profile, device):
 def make_route_day(op, profile, device):
 	"""The rep's own list of shops for one weekday (replaces that day)."""
 	d = op.get("data") or {}
-	if not cint(profile.allow_edit_route):
-		raise SyncConflict(_("This rep may not change his route"))
 	day = d.get("day")
 	if day not in WEEKDAYS:
 		raise SyncConflict(_("Invalid day {0}").format(day))

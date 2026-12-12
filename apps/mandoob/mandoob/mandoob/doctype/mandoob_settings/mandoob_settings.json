@@ -32,7 +32,15 @@
   "daily_summary_hour",
   "telegram_webhook_secret",
   "telegram_update_offset",
-  "last_summary_date"
+  "last_summary_date",
+  "maps_section",
+  "location_radius",
+  "require_location",
+  "avg_speed_kmh",
+  "stop_minutes",
+  "column_break_maps",
+  "map_tiles_url",
+  "map_attribution"
  ],
  "fields": [
   {
@@ -146,6 +154,55 @@
    "fieldtype": "Date",
    "label": "Last Summary Sent",
    "read_only": 1
+  },
+  {
+   "fieldname": "maps_section",
+   "fieldtype": "Section Break",
+   "label": "Maps and Location"
+  },
+  {
+   "fieldname": "location_radius",
+   "fieldtype": "Int",
+   "label": "Shop Radius (m)",
+   "default": "150",
+   "description": "An operation farther than this from the shop's saved location is flagged"
+  },
+  {
+   "fieldname": "require_location",
+   "fieldtype": "Check",
+   "label": "Require Location for Operations",
+   "default": "0",
+   "description": "The app refuses to save sales, orders and collections while location is off"
+  },
+  {
+   "fieldname": "avg_speed_kmh",
+   "fieldtype": "Float",
+   "label": "Average Speed (km/h)",
+   "default": "25",
+   "description": "For route time estimates"
+  },
+  {
+   "fieldname": "stop_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes per Stop",
+   "default": "10"
+  },
+  {
+   "fieldname": "column_break_maps",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "map_tiles_url",
+   "fieldtype": "Data",
+   "label": "Map Tiles URL",
+   "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+   "description": "OpenStreetMap for testing. For many reps use a tile provider or our own map server"
+  },
+  {
+   "fieldname": "map_attribution",
+   "fieldtype": "Data",
+   "label": "Map Attribution",
+   "default": "© OpenStreetMap"
   }
  ],
  "permissions": [

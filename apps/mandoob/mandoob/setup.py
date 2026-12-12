@@ -1,5 +1,6 @@
 """Install and migrate: custom fields that tie synced documents back to the device and rep."""
 
+import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 
@@ -147,7 +148,22 @@ CUSTOM_FIELDS = {
 
 def after_install():
 	create_custom_fields(CUSTOM_FIELDS, update=True)
+	fill_setting_defaults()
 
 
 def after_migrate():
 	create_custom_fields(CUSTOM_FIELDS, update=True)
+	fill_setting_defaults()
+
+
+def fill_setting_defaults():
+	"""Settings added in a later version get their default once (a Single keeps None)."""
+	meta = frappe.get_meta("Mandoob Settings")
+	for df in meta.fields:
+		if df.default is None or df.fieldtype in ("Section Break", "Column Break", "Table"):
+			continue
+		stored = frappe.db.sql(
+			"select value from `tabSingles` where doctype = 'Mandoob Settings' and field = %s", df.fieldname
+		)
+		if not stored or stored[0][0] in (None, ""):
+			frappe.db.set_single_value("Mandoob Settings", df.fieldname, df.default)

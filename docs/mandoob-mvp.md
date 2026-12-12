@@ -1,6 +1,6 @@
 # Mandoob (مندوب): van sales MVP
 
-Status: v0.3 on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
+Status: v0.4 on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
 The Arabic guide ([mandoob-mvp.ar.md](mandoob-mvp.ar.md)) is the current, complete one; this file keeps the
 original brief.
 
@@ -24,8 +24,20 @@ Sales Order, used up by the delivery invoice), "my orders" with the order's stag
 button that loads an order into the delivery rep's van; every rep linked to a Sales Person with a
 commission rate (ERPNext computes incentives; the settlement report shows them); the reference
 field only for transfers; the whole Desk side translated to Arabic (`translations/ar.csv`) and a
-"Mandoob" workspace with counters. The launch checklist is in the Arabic guide, section 11. Test
-users: see the Arabic guide, section 8.
+"Mandoob" workspace with counters.
+
+v0.4 adds: the route belongs to the rep (read-only in Desk); "sort by nearest" on the phone
+(nearest neighbour + 2-opt, start at my position or the first shop, open or back to start, no
+internet needed), distance and time estimates (straight line x 1.3, speed and minutes per stop in
+Mandoob Settings), a Leaflet route map (Frappe's Leaflet, tiles URL in settings) and a "next shop"
+Google Maps directions link; every operation carries the phone's position (watchPosition while the
+app is visible, last fix up to 2 minutes old), stored on the Mandoob Sync Log and checked against
+the shop (At Shop, Far From Shop, Weak Signal, Shop Has No Location, No Location, Remote for phone
+orders and transfers), optional "require location"; a Desk "Rep Map" page (operations, actual path,
+planned route, far operations linked to their shop, set the shop's location from an operation) and
+location columns in the settlement. Map choices and the deferred list (OSRM, background tracking,
+mock-location detection, smart routes) are in the Arabic guide, section 6. Launch checklist:
+section 12. Test users: section 9.
 
 ## 1. The problem we sell against
 

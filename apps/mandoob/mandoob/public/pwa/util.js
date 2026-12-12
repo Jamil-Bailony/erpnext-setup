@@ -113,15 +113,18 @@ export function viewImage(src, title = "") {
 }
 
 // Current position, with errors the rep understands. Needs HTTPS (or localhost).
-export function getLocation() {
+const GEO_ERR = { 1: "denied", 2: "unavailable", 3: "timeout" };
+export function getLocation({ timeout = 15000, maximumAge = 60000 } = {}) {
+	const fail = (code, msg) => Object.assign(new Error(msg), { code });
 	return new Promise((resolve, reject) => {
-		if (!window.isSecureContext) return reject(new Error("تحديد الموقع يحتاج اتصالًا آمنًا (HTTPS)"));
-		if (!navigator.geolocation) return reject(new Error("هذا الجهاز لا يدعم تحديد الموقع"));
+		if (!window.isSecureContext) return reject(fail("insecure", "تحديد الموقع يحتاج اتصالًا آمنًا (HTTPS)"));
+		if (!navigator.geolocation) return reject(fail("unavailable", "هذا الجهاز لا يدعم تحديد الموقع"));
 		navigator.geolocation.getCurrentPosition(
 			(p) => resolve({ lat: round6(p.coords.latitude), lng: round6(p.coords.longitude), accuracy: Math.round(p.coords.accuracy) }),
 			(e) =>
 				reject(
-					new Error(
+					fail(
+						GEO_ERR[e.code] || "unavailable",
 						{
 							1: "رُفض إذن الموقع. اسمح للتطبيق بالوصول إلى الموقع من إعدادات المتصفح.",
 							2: "تعذر تحديد الموقع. شغّل GPS أو جرّب في مكان مفتوح.",
@@ -129,10 +132,107 @@ export function getLocation() {
 						}[e.code] || "تعذر تحديد الموقع"
 					)
 				),
-			{ enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+			{ enableHighAccuracy: true, timeout, maximumAge }
 		);
 	});
 }
+
+// The phone's position while the app is open, so every operation is stamped with where it
+// happened without making the rep wait. GPS works without internet.
+const GEO = { fix: null, error: null, errorAt: 0, watch: null };
+export function startLocation() {
+	if (!window.isSecureContext) return (GEO.error = "insecure");
+	if (!navigator.geolocation) return (GEO.error = "unavailable");
+	if (GEO.watch != null) return;
+	GEO.watch = navigator.geolocation.watchPosition(
+		(p) => {
+			GEO.fix = { lat: round6(p.coords.latitude), lng: round6(p.coords.longitude), accuracy: Math.round(p.coords.accuracy), at: Date.now() };
+			GEO.error = null;
+		},
+		(e) => {
+			GEO.error = GEO_ERR[e.code] || "unavailable";
+			GEO.errorAt = Date.now();
+		},
+		{ enableHighAccuracy: true, maximumAge: 30000, timeout: 60000 }
+	);
+}
+export function stopLocation() {
+	if (GEO.watch != null) navigator.geolocation.clearWatch(GEO.watch);
+	GEO.watch = null;
+}
+export const locationProblem = () => (GEO.fix && Date.now() - GEO.fix.at < 300000 ? null : GEO.error);
+export const lastFix = () => (GEO.fix && Date.now() - GEO.fix.at < 300000 ? GEO.fix : null);
+
+// Where an operation happened: the last fix if under 2 minutes old, else one quick try (at most
+// 3 seconds, and none for a minute after a failed try, so the rep never waits long).
+export async function stampLocation() {
+	const out = (f) => ({ lat: f.lat, lng: f.lng, accuracy: f.accuracy, time: localTime(new Date(f.at)) });
+	if (GEO.fix && Date.now() - GEO.fix.at < 120000) return out(GEO.fix);
+	if (GEO.error && (GEO.error === "insecure" || Date.now() - GEO.errorAt < 60000)) return { error: GEO.error };
+	try {
+		const l = await getLocation({ timeout: 3000, maximumAge: 120000 });
+		GEO.fix = { ...l, at: Date.now() };
+		GEO.error = null;
+		return out(GEO.fix);
+	} catch (e) {
+		GEO.error = e.code || GEO.error || "unavailable";
+		GEO.errorAt = Date.now();
+		return { error: GEO.error };
+	}
+}
+
+// --- distances and route order (straight lines; no internet needed) ----------------------------
+
+export function metres(a, b) {
+	const r = Math.PI / 180;
+	const s = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2;
+	return 2 * 6371000 * Math.asin(Math.sqrt(s));
+}
+
+// Visiting order for points [{lat, lng, ...}] from `start` (a point, or null: the first point
+// stays first). Nearest shop first, then untangle crossings (2-opt). back: return to the start.
+export function shortestOrder(points, start = null, { back = false } = {}) {
+	if (points.length < 2) return points.slice();
+	const nodes = start ? [start, ...points] : points.slice();
+	const n = nodes.length;
+	const d = nodes.map((a) => nodes.map((b) => metres(a, b)));
+	const tour = [0];
+	const left = new Set(nodes.map((_, i) => i).slice(1));
+	while (left.size) {
+		const last = tour[tour.length - 1];
+		let best = null;
+		for (const j of left) if (best === null || d[last][j] < d[last][best]) best = j;
+		tour.push(best);
+		left.delete(best);
+	}
+	const edge = (i, j) => (j === undefined ? (back ? d[i][tour[0]] : 0) : d[i][j]);
+	for (let improved = true, rounds = 0; improved && rounds < 50; rounds++) {
+		improved = false;
+		for (let i = 1; i < n - 1; i++)
+			for (let j = i + 1; j < n; j++) {
+				const a = tour[i - 1], b = tour[i], c = tour[j], e = tour[j + 1];
+				const delta = d[a][c] + edge(b, e) - d[a][b] - edge(c, e);
+				if (delta < -0.5) {
+					tour.splice(i, j - i + 1, ...tour.slice(i, j + 1).reverse());
+					improved = true;
+				}
+			}
+	}
+	return (start ? tour.slice(1).map((i) => i - 1) : tour).map((i) => points[i]);
+}
+
+// Length and time of a route through points (in order), straight lines times a road factor.
+export function routeEstimate(points, { start = null, back = false, speed = 25, stopMinutes = 10 } = {}) {
+	const path = [...(start ? [start] : []), ...points];
+	let m = 0;
+	for (let i = 1; i < path.length; i++) m += metres(path[i - 1], path[i]);
+	if (back && path.length > 1) m += metres(path[path.length - 1], path[0]);
+	const km = (m / 1000) * 1.3;
+	return { km, minutes: Math.round((km / speed) * 60 + points.length * stopMinutes) };
+}
+export const kmText = (km) => (km < 1 ? `${Math.round(km * 1000)} م` : `${km.toFixed(km < 10 ? 1 : 0)} كم`);
+export const minutesText = (m) => (m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ""}`);
+export const navLink = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 export const mapLink = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 

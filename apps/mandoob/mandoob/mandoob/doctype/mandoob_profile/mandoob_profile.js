@@ -33,6 +33,10 @@ frappe.ui.form.on("Mandoob Profile", {
 			frappe.set_route("query-report", "Mandoob Daily Settlement", { user: frm.doc.user }), __("Van"));
 		frm.add_custom_button(__("Orders to Deliver"), () =>
 			frappe.set_route("List", "Sales Order", { mandoob_delivery_user: frm.doc.user, docstatus: 1, per_delivered: ["<", 100] }), __("Van"));
+		frm.add_custom_button(__("Rep Map"), () => {
+			frappe.route_options = { user: frm.doc.name, date: frappe.datetime.get_today() };
+			frappe.set_route("mandoob-map");
+		});
 		frm.add_custom_button(__("Open Rep App"), () => window.open("/mandoob", "_blank"));
 	},
 });

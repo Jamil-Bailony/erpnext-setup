@@ -8,7 +8,7 @@
 
 import { APP_VERSION, P, S, call, load, pendingCount, refreshData, sessionInfo, setupDevice, syncNow } from "./core.js";
 import { db } from "./db.js";
-import { esc, go, toast } from "./util.js";
+import { esc, go, startLocation, stopLocation, toast } from "./util.js";
 import * as V from "./views.js";
 
 const $app = document.getElementById("app");
@@ -91,6 +91,7 @@ const ROUTES = {
 async function route() {
 	if (!S.boot) return setup();
 	if (S.needLogin) return renderLogin();
+	if (!document.hidden) startLocation();
 	const [path, query] = (location.hash.slice(1) || "/").split("?");
 	const [name = "", ...args] = path.split("/").filter(Boolean).map(decodeURIComponent);
 	const view = ROUTES[name] || V.viewHome;
@@ -170,6 +171,18 @@ window.addEventListener("appinstalled", () => {
 if ("serviceWorker" in navigator && window.isSecureContext) {
 	navigator.serviceWorker.register(`/mandoob-sw.js?v=${APP_VERSION}`, { scope: "/mandoob" }).catch((e) => console.warn("SW", e));
 }
+
+// A refused save (e.g. location required and off) shows its reason instead of failing silently.
+window.addEventListener("unhandledrejection", (e) => {
+	if (e.reason?.message) toast(e.reason.message, "warn");
+});
+
+// Keep the position fresh while the app is on screen; stop when hidden to save battery.
+document.addEventListener("visibilitychange", () => {
+	if (!S.boot) return;
+	if (document.hidden) stopLocation();
+	else startLocation();
+});
 
 (async () => {
 	await load();

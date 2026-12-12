@@ -1,7 +1,7 @@
 {
  "app": "mandoob",
  "charts": [],
- "content": "[{\"id\": \"mh1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>المناديب</b></span>\", \"col\": 12}}, {\"id\": \"msc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Profiles\", \"col\": 4}}, {\"id\": \"msc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Orders from Reps\", \"col\": 4}}, {\"id\": \"msc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Van Load Requests\", \"col\": 4}}, {\"id\": \"msc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Cash Handovers\", \"col\": 4}}, {\"id\": \"msc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Expenses List\", \"col\": 4}}, {\"id\": \"msc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sync Problems List\", \"col\": 4}}, {\"id\": \"msc6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Settlement\", \"col\": 4}}, {\"id\": \"msc7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sales Person Commission Summary\", \"col\": 4}}, {\"id\": \"msc8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Mandoob Settings\", \"col\": 4}}]",
+ "content": "[{\"id\": \"mh1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>المناديب</b></span>\", \"col\": 12}}, {\"id\": \"msc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Profiles\", \"col\": 4}}, {\"id\": \"msc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Orders from Reps\", \"col\": 4}}, {\"id\": \"msc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Van Load Requests\", \"col\": 4}}, {\"id\": \"msc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Cash Handovers\", \"col\": 4}}, {\"id\": \"msc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Expenses List\", \"col\": 4}}, {\"id\": \"msc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sync Problems List\", \"col\": 4}}, {\"id\": \"msc9\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Map\", \"col\": 4}}, {\"id\": \"msc10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Operations Far From Shop\", \"col\": 4}}, {\"id\": \"msc6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Settlement\", \"col\": 4}}, {\"id\": \"msc7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sales Person Commission Summary\", \"col\": 4}}, {\"id\": \"msc8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Mandoob Settings\", \"col\": 4}}]",
  "creation": "2026-12-12 10:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -13,7 +13,7 @@
  "is_hidden": 0,
  "label": "Mandoob",
  "links": [],
- "modified": "2026-12-12 10:00:00.000000",
+ "modified": "2026-12-12 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Mandoob",
  "name": "Mandoob",
@@ -76,6 +76,24 @@
    "doc_view": "List",
    "stats_filter": "{\"status\": [\"in\", [\"Conflict\", \"Failed\"]]}",
    "format": "{} Open"
+  },
+  {
+   "label": "Rep Map",
+   "type": "Page",
+   "link_to": "mandoob-map",
+   "color": "Blue",
+   "doc_view": "",
+   "format": "",
+   "stats_filter": ""
+  },
+  {
+   "label": "Operations Far From Shop",
+   "type": "DocType",
+   "link_to": "Mandoob Sync Log",
+   "color": "Orange",
+   "doc_view": "List",
+   "stats_filter": "{\"location_check\": \"Far From Shop\", \"client_time\": [\"Timespan\", \"today\"]}",
+   "format": "{} Today"
   },
   {
    "label": "Daily Settlement",

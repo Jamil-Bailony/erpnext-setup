@@ -24,7 +24,7 @@ def execute(filters=None):
 			rows[key] = frappe._dict(
 				user=user, date=date, invoices=0, sales=0.0, returns=0.0, credit=0.0, cash=0.0,
 				transfers=0.0, orders=0, order_total=0.0, visits=0, no_sale=0, problems=0,
-				expenses=0.0, refunds=0.0, handed=0.0, cash_left=0.0, commission=0.0,
+				expenses=0.0, refunds=0.0, handed=0.0, cash_left=0.0, commission=0.0, at_shop=0, far=0, no_location=0,
 			)
 		return rows[key]
 
@@ -88,6 +88,12 @@ def execute(filters=None):
 	for log in frappe.get_all("Mandoob Sync Log", filters=lcond, fields=["user", "client_time"]):
 		row(log.user, log.client_time.date()).problems += 1
 
+	gcond = {"location_check": ("in", ["At Shop", "Far From Shop", "No Location"]), "client_time": span, **({"user": f.user} if f.user else {})}
+	key = {"At Shop": "at_shop", "Far From Shop": "far", "No Location": "no_location"}
+	for log in frappe.get_all("Mandoob Sync Log", filters=gcond, fields=["user", "client_time", "location_check"]):
+		r = row(log.user, log.client_time.date())
+		r[key[log.location_check]] += 1
+
 	from mandoob.sync import cash_account
 
 	boxes = {}
@@ -128,6 +134,9 @@ def execute(filters=None):
 		{"fieldname": "visits", "label": _("Visits"), "fieldtype": "Int", "width": 70},
 		{"fieldname": "no_sale", "label": _("No Sale"), "fieldtype": "Int", "width": 80},
 		{"fieldname": "problems", "label": _("Sync Problems"), "fieldtype": "Int", "width": 110},
+		{"fieldname": "at_shop", "label": _("At Shop"), "fieldtype": "Int", "width": 80},
+		{"fieldname": "far", "label": _("Far From Shop"), "fieldtype": "Int", "width": 110},
+		{"fieldname": "no_location", "label": _("No Location"), "fieldtype": "Int", "width": 90},
 		cur("commission", _("Commission")),
 	]
 	return columns, data

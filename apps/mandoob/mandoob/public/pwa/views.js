@@ -8,9 +8,10 @@ import {
 } from "./core.js";
 import { db } from "./db.js";
 import {
-	DAY_AR, WEEKDAYS, addDays, esc, getLocation, go, intlPhone, mapLink, num, receiptPng, round2, shareImage, sheet,
-	toast, today, todayName, viewImage, whatsapp,
+	DAY_AR, WEEKDAYS, addDays, esc, getLocation, go, intlPhone, kmText, lastFix, locationProblem, mapLink, metres, minutesText,
+	navLink, num, receiptPng, round2, routeEstimate, shareImage, sheet, shortestOrder, toast, today, todayName, viewImage, whatsapp,
 } from "./util.js";
+import { routeMap } from "./map.js";
 
 const $app = document.getElementById("app");
 const TYPE_AR = {
@@ -153,13 +154,16 @@ export function viewHome() {
 		? `<div class="alert install"><span>📲 ثبّت «مندوب» على هاتفك ليعمل كتطبيق، حتى بدون إنترنت.</span><button class="btn primary" data-action="install">تثبيت</button></div>`
 		: /iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone
 			? `<div class="alert install"><span>📲 للتثبيت على آيفون: زر المشاركة ← «إضافة إلى الشاشة الرئيسية».</span></div>` : "";
+	const loc = locationProblem();
+	const locOff = loc === "denied" || loc === "unavailable"
+		? `<div class="alert red">📍 الموقع مقفل. ${loc === "denied" ? "اسمح للتطبيق بالموقع من إعدادات المتصفح" : "شغّل GPS في الهاتف"}، ليُسجَّل مكان كل عملية ويُرتّب خط سيرك.</div>` : "";
 	const news = fresh.length ? `<a class="alert info" href="#/deliveries">📦 وصلتك ${fresh.length} ${fresh.length > 1 ? "طلبيات جديدة" : "طلبية جديدة"} للتسليم ›</a>` : "";
 	const tile = (href, icon, label, { primary = false, small = "" } = {}) =>
 		`<a class="tile ${primary ? "primary" : ""}" href="${href}"><i>${icon}</i>${label}${small !== "" ? `<small>${small}</small>` : ""}</a>`;
 	const group = (title, tiles) => (tiles.filter(Boolean).length ? `<h3 class="grp">${title}</h3><nav class="grid">${tiles.filter(Boolean).join("")}</nav>` : "");
 	const main = canInvoice() ? "invoice" : canOrder() ? "order" : isDelivery() ? "delivery" : "";
 	const work = group("عمل اليوم", [
-		(route.length || p.allow_edit_route) && tile("#/route", "🗺️", "خط اليوم", { small: route.length ? `${visited}/${route.length}` : "فارغ" }),
+		tile("#/route", "🗺️", "خط اليوم", { small: route.length ? `${visited}/${route.length}` : "فارغ" }),
 		canInvoice() && tile("#/customers?for=invoice", "🧾", "بيع", { primary: main === "invoice" }),
 		canOrder() && tile("#/customers?for=order", "🛒", "طلبية", { primary: main === "order" }),
 		isDelivery() && tile("#/deliveries", "📦", "تسليم الطلبيات", { primary: main === "delivery", small: deliveries.length }),
@@ -185,7 +189,7 @@ export function viewHome() {
 	]);
 	shell(
 		p.full_name,
-		`${warn}${install}${news}
+		`${warn}${locOff}${install}${news}
 		<section class="cards">
 			<div class="card stat"><span>مبيعات اليوم</span><b>${moneyHtml(sales)}</b><small>${docs.filter((d) => d.type === "invoice" || d.type === "delivery").length} فاتورة</small></div>
 			${cash.own ? `<div class="card stat"><span>معك نقدًا</span><b>${moneyHtml(cash.inHand)}</b><small>${cash.pending ? `سلّمت ${moneyHtml(cash.pending)}` : "في عهدتك"}</small></div>` : ""}
@@ -214,15 +218,34 @@ function routeFor(day) {
 }
 const routeToday = () => routeFor(todayName());
 
-// The rep picks the shops of a weekday and their order.
+// Route estimate line: "~ 12 كم · ~ 1 س 40 د".
+function estimateText(stops, opts = {}) {
+	const m = P().maps || {};
+	const pts = stops.filter((s) => s.lat && s.lng);
+	if (pts.length < 2 && !opts.start) return "";
+	const e = routeEstimate(pts, { ...opts, speed: m.speed_kmh || 25, stopMinutes: m.stop_minutes ?? 10 });
+	return `المسافة ~ ${kmText(e.km)} · الوقت ~ ${minutesText(e.minutes)} مع ${m.stop_minutes ?? 10} د لكل زيارة`;
+}
+
+// The rep picks the shops of a weekday and their order: by hand, or nearest first.
 export function viewRouteEdit(day) {
 	if (!DAY_AR[day]) return go("#/route");
 	const all = customerList();
 	const keyOf = (r) => (r.customer ? r.customer : `new:${r.customer_client_id}`);
 	let keys = routeStops().filter((r) => r.day === day).map(keyOf).filter((k) => all.some((c) => c.key === k));
+	let start = null; // where the sorted route starts (my position), for the estimate
+	let back = false;
+	let map = null;
 	shell(
 		`خط يوم ${DAY_AR[day]}`,
-		`<p class="muted">رتّب المحلات بترتيب زيارتك. أضف من القائمة بالأسفل.</p>
+		`<p class="muted">أنت من يحدد خط سيرك: أضف المحلات من القائمة بالأسفل، ثم رتّبها بيدك بالأسهم أو اضغط «رتّب حسب الأقرب».</p>
+		<div class="card sortbox">
+			<div class="row"><span>نقطة البداية</span><select id="from"><option value="me">موقعي الآن</option><option value="first">أول محل في القائمة</option></select></div>
+			<div class="row"><span>نهاية الخط</span><select id="end"><option value="open">عند آخر محل</option><option value="back">العودة إلى نقطة البداية</option></select></div>
+			<button class="btn wide" id="sort">📍 رتّب حسب الأقرب</button>
+			<p class="muted small" id="est"></p>
+		</div>
+		<details class="mapbox" id="mapbox"><summary>🗺️ عرض الخط على الخريطة</summary><div class="map" id="map"></div></details>
 		<ol class="list" id="stops"></ol>
 		<button class="btn primary wide big" id="save">حفظ خط ${DAY_AR[day]}</button>
 		<h3>إضافة عميل</h3>
@@ -231,21 +254,47 @@ export function viewRouteEdit(day) {
 		{ back: `#/route?day=${day}` }
 	);
 	const byKey = (k) => all.find((c) => c.key === k);
+	const stopsData = () => keys.map((k, i) => { const c = byKey(k); return { key: k, lat: c.lat, lng: c.lng, n: i + 1, name: c.customer_name }; });
 	const drawStops = () => {
-		document.getElementById("stops").innerHTML = keys.map((k, i) => `<li><div class="li"><b>${i + 1}. ${esc(byKey(k).customer_name)}</b>
-			<span class="mini"><button class="icon" data-up="${i}" aria-label="أعلى" ${i ? "" : "disabled"}>⬆️</button><button class="icon" data-down="${i}" aria-label="أسفل" ${i < keys.length - 1 ? "" : "disabled"}>⬇️</button><button class="icon" data-del="${i}" aria-label="حذف">✖️</button></span></div></li>`).join("")
-			|| `<li class="muted center-text">لا يوجد عملاء بعد</li>`;
+		const data = stopsData();
+		document.getElementById("stops").innerHTML = data.map((s, i) => {
+			const prev = i ? data[i - 1] : start;
+			const gap = prev && prev.lat && s.lat ? `<small>↑ ${kmText((metres(prev, s) / 1000) * 1.3)} ${i ? "من السابق" : "من البداية"}</small>` : !s.lat ? `<small class="warn-text">بلا موقع مسجل</small>` : "";
+			return `<li><div class="li"><div><b>${i + 1}. ${esc(s.name)}</b>${gap}</div>
+			<span class="mini"><button class="icon" data-up="${i}" aria-label="أعلى" ${i ? "" : "disabled"}>⬆️</button><button class="icon" data-down="${i}" aria-label="أسفل" ${i < keys.length - 1 ? "" : "disabled"}>⬇️</button><button class="icon" data-del="${i}" aria-label="حذف">✖️</button></span></div></li>`;
+		}).join("") || `<li class="muted center-text">لا يوجد عملاء بعد</li>`;
+		document.getElementById("est").textContent = estimateText(data, { start, back });
+		map?.draw(data, start, back);
 	};
 	const drawPick = () => {
 		const q = document.getElementById("q").value.trim().toLowerCase();
 		document.getElementById("pick").innerHTML = all.filter((c) => !keys.includes(c.key) && (!q || c.customer_name.toLowerCase().includes(q) || (c.mobile || "").includes(q))).slice(0, 40)
-			.map((c) => `<li><button class="li wide-btn" data-add="${esc(c.key)}"><b>➕ ${esc(c.customer_name)}</b><small>${esc(c.address || c.mobile || "")}</small></button></li>`).join("")
+			.map((c) => `<li><button class="li wide-btn" data-add="${esc(c.key)}"><b>➕ ${esc(c.customer_name)}</b><small>${esc(c.address || c.mobile || "")}${c.lat ? "" : " · بلا موقع"}</small></button></li>`).join("")
 			|| `<li class="muted center-text">لا توجد نتائج</li>`;
+	};
+	const sortNearest = async () => {
+		const data = stopsData();
+		const located = data.filter((s) => s.lat && s.lng);
+		const missing = data.filter((s) => !(s.lat && s.lng));
+		if (located.length < 2) return toast("يلزم محلان على الأقل لهما موقع مسجل", "warn");
+		back = document.getElementById("end").value === "back";
+		start = null;
+		if (document.getElementById("from").value === "me") {
+			try {
+				start = lastFix() || (await getLocation({ timeout: 8000 }));
+			} catch (e) {
+				toast(`${e.message} سنبدأ من أول محل.`, "warn");
+			}
+		}
+		keys = [...shortestOrder(located, start, { back }), ...missing].map((s) => s.key);
+		drawStops();
+		toast(missing.length ? `رُتّب الخط. ${missing.length} محل بلا موقع وُضع في آخره، رتّبه بيدك.` : "رُتّب الخط حسب الأقرب. يمكنك تعديله بالأسهم.", "ok");
 	};
 	$app.onclick = (e) => {
 		const b = e.target.closest("button");
 		if (!b) return;
 		const swap = (i, j) => ([keys[i], keys[j]] = [keys[j], keys[i]]);
+		if (b.id === "sort") return sortNearest();
 		if (b.dataset.add) keys.push(b.dataset.add);
 		else if (b.dataset.up) swap(+b.dataset.up, +b.dataset.up - 1);
 		else if (b.dataset.down) swap(+b.dataset.down, +b.dataset.down + 1);
@@ -253,6 +302,16 @@ export function viewRouteEdit(day) {
 		else return;
 		drawStops();
 		drawPick();
+	};
+	document.getElementById("end").onchange = (e) => {
+		back = e.target.value === "back";
+		drawStops();
+	};
+	document.getElementById("mapbox").ontoggle = async (e) => {
+		if (e.target.open && !map) {
+			map = await routeMap(document.getElementById("map"), { stops: stopsData(), me: start, back });
+			drawStops();
+		}
 	};
 	document.getElementById("q").oninput = drawPick;
 	document.getElementById("save").onclick = async (e) => {
@@ -271,18 +330,38 @@ export function viewRoute(params) {
 	const stops = routeFor(day);
 	const order = ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 	const icons = { invoice: "🧾", order: "🛒", payment: "💵", visit: "📍", delivery: "📦", return: "↩️" };
+	const isToday = day === todayName();
+	const next = isToday ? stops.find((s) => !s.done && s.c.lat) : null;
+	const pts = stops.map((s, i) => ({ lat: s.c.lat, lng: s.c.lng, n: i + 1, name: s.c.customer_name, done: s.done, href: `#/customer/${enc(s.c.key)}` }));
+	const est = estimateText(pts);
 	shell(
 		"خط السير",
 		`<div class="tabs">${order.map((d) => `<a class="tab ${d === day ? "on" : ""}" href="#/route?day=${d}">${DAY_AR[d]}${d === todayName() ? " •" : ""}</a>`).join("")}</div>
-		${day === todayName() && stops.length ? `<p class="muted">زرت ${stops.filter((s) => s.done).length} من ${stops.length}</p>` : ""}
-		${P().allow_edit_route ? `<a class="btn wide ghost" href="#/route-edit/${day}">✏️ تعديل عملاء يوم ${DAY_AR[day]}</a>` : ""}
-		<ol class="list route">${stops.map((s) => `<li><div class="li">
-			<a href="#/customer/${enc(s.c.key)}"><b>${s.done ? "✅" : "⬜"} ${esc(s.c.customer_name)}</b>
+		${isToday && stops.length ? `<p class="muted">زرت ${stops.filter((s) => s.done).length} من ${stops.length}${est ? ` · ${est}` : ""}</p>` : est ? `<p class="muted">${est}</p>` : ""}
+		${next ? `<a class="btn primary wide" href="${navLink(next.c.lat, next.c.lng)}" target="_blank" rel="noopener">🧭 المحل التالي: ${esc(next.c.customer_name)}</a>` : ""}
+		<div class="actions">
+			<a class="btn ghost" href="#/route-edit/${day}">✏️ تعديل وترتيب خط ${DAY_AR[day]}</a>
+			${pts.some((s) => s.lat) ? `<button class="btn ghost" id="showmap">🗺️ الخريطة</button>` : ""}
+		</div>
+		<div class="map" id="map" hidden></div>
+		<ol class="list route">${stops.map((s, i) => `<li><div class="li">
+			<a href="#/customer/${enc(s.c.key)}"><b>${s.done ? "✅" : "⬜"} ${i + 1}. ${esc(s.c.customer_name)}</b>
 			<small>${s.types.map((t) => icons[t] || "").join(" ")} ${esc(s.notes || s.c.address || "")}</small></a>
 			<div class="end"><span class="${balanceClass(s.c.balance)}">${moneyHtml(s.c.balance)}</span>
-			<span class="mini">${s.c.lat ? `<a href="${mapLink(s.c.lat, s.c.lng)}" target="_blank" rel="noopener">🧭</a>` : ""}${s.c.mobile ? `<a href="tel:${esc(s.c.mobile)}">📞</a>` : ""}</span></div></div></li>`).join("") ||
-			`<li class="muted center-text">لا يوجد عملاء لهذا اليوم.${P().allow_edit_route ? " اضغط «تعديل» لإضافتهم." : " يضيفهم المدير."}</li>`}</ol>`
+			<span class="mini">${s.c.lat ? `<a href="${navLink(s.c.lat, s.c.lng)}" target="_blank" rel="noopener" aria-label="الطريق">🧭</a>` : ""}${s.c.mobile ? `<a href="tel:${esc(s.c.mobile)}" aria-label="اتصال">📞</a>` : ""}</span></div></div></li>`).join("") ||
+			`<li class="muted center-text">لا يوجد عملاء لهذا اليوم. اضغط «تعديل» لإضافتهم.</li>`}</ol>`
 	);
+	const btn = document.getElementById("showmap");
+	if (btn)
+		btn.onclick = async () => {
+			const el = document.getElementById("map");
+			el.hidden = !el.hidden;
+			btn.textContent = el.hidden ? "🗺️ الخريطة" : "📋 إخفاء الخريطة";
+			if (!el.hidden && !el.dataset.ready) {
+				el.dataset.ready = 1;
+				await routeMap(el, { stops: pts, me: isToday ? lastFix() : null });
+			}
+		};
 }
 
 // --- customers --------------------------------------------------------------------------------
@@ -547,7 +626,8 @@ export async function viewCart(mode, key) {
 				${paid > t.total ? `<div class="row ok-text"><span>منها عن الرصيد السابق</span><b>${moneyHtml(paid - t.total)}</b></div>`
 					: `<div class="row"><span>المتبقي على العميل (آجل)</span><b>${moneyHtml(t.total - paid)}</b></div>`}
 				<div class="row muted"><span>رصيد العميل بعد الفاتورة</span><span>${moneyHtml(c.balance + t.total - paid)}</span></div>`
-				: `<label class="row"><span>موعد التسليم</span><input id="ddate" type="date" value="${esc(draft.delivery_date || addDays(p.order_lead_days || 1))}" min="${today()}"></label>
+				: `<label class="row check"><input id="byphone" type="checkbox" ${draft.by_phone ? "checked" : ""}><span>📞 طلبية بالهاتف (لست عند العميل)</span></label>
+				<label class="row"><span>موعد التسليم</span><input id="ddate" type="date" value="${esc(draft.delivery_date || addDays(p.order_lead_days || 1))}" min="${today()}"></label>
 				<label class="row"><span>دفعة مقدمة (اختياري)</span><input id="paid" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${draft.paid ? round2(draft.paid) : ""}"></label>
 				${draft.paid ? `<label class="row"><span>طريقة الدفع</span><select id="method">${methodsHtml}</select></label>
 				${asksRef(method) ? `<label class="row"><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60" value="${esc(draft.reference || "")}"></label>` : ""}
@@ -599,6 +679,7 @@ export async function viewCart(mode, key) {
 		});
 		on("ref", (x) => (draft.reference = x.value.trim()));
 		on("ddate", (x) => (draft.delivery_date = x.value));
+		on("byphone", (x) => (draft.by_phone = x.checked));
 		on("notes", (x) => (draft.notes = x.value.trim()));
 		document.getElementById("clear").onclick = async () => {
 			if (!confirm("تفريغ السلة؟")) return;
@@ -619,6 +700,7 @@ export async function viewCart(mode, key) {
 		const doc = await record(
 			"order",
 			{ ...customerRef(c), items: opLines(lines), discount_amount: t.discount, total: t.total, delivery_date: when, notes: draft.notes || "",
+				...(draft.by_phone && !quiet ? { by_phone: 1 } : {}),
 				...(advance ? { paid: advance, method: method.mode_of_payment, reference: asksRef(method) ? draft.reference || "" : "" } : {}) },
 			{ customer_name: c.customer_name, method_label: advance ? method.label : "", balance_after: round2(c.balance - advance) }
 		);

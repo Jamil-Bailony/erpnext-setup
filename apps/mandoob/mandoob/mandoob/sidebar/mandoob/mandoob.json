@@ -5,7 +5,7 @@
  "doctype": "Sidebar",
  "header_icon": "truck",
  "idx": 0,
- "modified": "2026-12-12 10:00:00.000000",
+ "modified": "2026-12-12 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Mandoob",
  "name": "Mandoob",
@@ -28,7 +28,8 @@
    "link_type": "Workspace",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -44,7 +45,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -60,7 +62,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -76,7 +79,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -92,7 +96,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -108,7 +113,25 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
+  },
+  {
+   "added": 0,
+   "child": 0,
+   "collapsible": 1,
+   "hidden": 0,
+   "icon": "map",
+   "indent": 0,
+   "is_default_module": 0,
+   "keep_closed": 0,
+   "label": "Rep Map",
+   "link_to": "mandoob-map",
+   "link_type": "Page",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -124,7 +147,8 @@
    "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -140,7 +164,8 @@
    "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -156,7 +181,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -172,7 +198,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -188,7 +215,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   },
   {
    "added": 0,
@@ -204,7 +232,8 @@
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
-   "type": "Link"
+   "type": "Link",
+   "idx": null
   }
  ]
 }

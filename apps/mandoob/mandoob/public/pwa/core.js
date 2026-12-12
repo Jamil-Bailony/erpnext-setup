@@ -6,7 +6,7 @@
 // count an operation twice or miss it.
 
 import { db, persist } from "./db.js";
-import { esc, localTime, round2, today, toast, uuid } from "./util.js";
+import { esc, localTime, round2, stampLocation, today, toast, uuid } from "./util.js";
 
 const API = "/api/method/mandoob.api.v1.";
 export const APP_VERSION = document.documentElement.dataset.version || "dev";
@@ -165,11 +165,23 @@ export function offlineTooLong() {
 }
 
 // Record an operation and its receipt atomically, then try to sync right away.
+// Operations done at the customer: their location is checked against the shop's.
+export const AT_CUSTOMER = ["invoice", "order", "delivery", "return", "payment", "visit"];
+const LOCATION_OFF = {
+	denied: "الموقع مقفل لهذا التطبيق. اسمح به من إعدادات المتصفح (🔒 بجانب العنوان ← الموقع).",
+	unavailable: "شغّل الموقع (GPS) في الهاتف ثم حاول مرة أخرى.",
+	timeout: "لم يُحدد موقعك بعد. انتظر قليلًا أو اخرج لمكان مفتوح ثم حاول مرة أخرى.",
+	insecure: "تحديد الموقع يحتاج اتصالًا آمنًا (HTTPS).",
+};
+
 export async function record(type, data, docExtra = {}) {
+	const geo = await stampLocation();
+	if (geo.error && P()?.maps?.require_location && AT_CUSTOMER.includes(type) && !data.by_phone)
+		throw new Error(LOCATION_OFF[geo.error] || LOCATION_OFF.unavailable);
 	const client_id = uuid();
 	const receipt_no = await nextReceipt();
 	const time = localTime();
-	const op = { client_id, type, receipt_no, client_time: time, data };
+	const op = { client_id, type, receipt_no, client_time: time, data, geo };
 	const seq = Date.now() * 1000 + Math.floor(Math.random() * 1000);
 	const entry = { client_id, seq, op, status: "pending", error: null };
 	const doc = { client_id, type, receipt_no, time, data, status: "pending", ...docExtra };

@@ -37,7 +37,6 @@
   "allow_sell_without_stock",
   "allow_returns",
   "allow_cash_refund",
-  "allow_edit_route",
   "column_break_perm",
   "show_warehouse_stock",
   "hide_van_stock",
@@ -210,12 +209,6 @@
    "description": "Pay the customer back from the cash the rep holds"
   },
   {
-   "fieldname": "allow_edit_route",
-   "fieldtype": "Check",
-   "label": "Can Edit His Route",
-   "default": "1"
-  },
-  {
    "fieldname": "column_break_perm",
    "fieldtype": "Column Break"
   },
@@ -329,14 +322,15 @@
   {
    "fieldname": "route_section",
    "fieldtype": "Section Break",
-   "label": "Weekly Route"
+   "label": "Weekly Route (set by the rep)"
   },
   {
    "fieldname": "route",
    "fieldtype": "Table",
    "label": "Route Stops",
    "options": "Mandoob Route Stop",
-   "description": "The rep can also edit his route in the app"
+   "description": "The rep sets and orders his own route in the app. Shown here for reference.",
+   "read_only": 1
   },
   {
    "fieldname": "delivery_section",
