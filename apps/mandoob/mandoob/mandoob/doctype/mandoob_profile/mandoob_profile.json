@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 0,
  "creation": "2026-12-03 04:00:00.000000",
- "modified": "2026-12-07 10:00:00.000000",
+ "modified": "2026-12-12 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -18,7 +18,6 @@
   "user",
   "full_name",
   "enabled",
-  "sales_person",
   "rep_type",
   "column_break_1",
   "company",
@@ -32,19 +31,31 @@
   "allow_credit",
   "allow_rate_change",
   "permissions_section",
+  "allow_van_sales",
+  "allow_delivery",
   "allow_orders",
   "allow_sell_without_stock",
   "allow_returns",
+  "allow_cash_refund",
+  "allow_edit_route",
   "column_break_perm",
   "show_warehouse_stock",
   "hide_van_stock",
+  "allow_stock_requests",
+  "allow_expenses",
   "max_discount_percent",
   "return_warehouse",
   "payments_section",
   "payment_methods",
+  "handover_account",
   "customers_section",
   "territory",
   "customer_group",
+  "commission_section",
+  "sales_person",
+  "sales_team",
+  "column_break_comm",
+  "commission_rate",
   "route_section",
   "route",
   "delivery_section",
@@ -75,19 +86,13 @@
    "in_list_view": 1
   },
   {
-   "fieldname": "sales_person",
-   "fieldtype": "Link",
-   "label": "Sales Person",
-   "options": "Sales Person"
-  },
-  {
    "fieldname": "rep_type",
    "fieldtype": "Select",
    "label": "Rep Type",
    "options": "Van Sales\nOrder Taking\nDelivery",
    "default": "Van Sales",
    "reqd": 1,
-   "description": "Van Sales: sells from the van's stock. Order Taking: takes orders for the warehouse to prepare (no van). Delivery: delivers prepared orders and collects."
+   "description": "Van Sales: sells from his van. Order Taking: no van, sends orders to the warehouse. Delivery: delivers the orders assigned to him."
   },
   {
    "fieldname": "column_break_1",
@@ -162,7 +167,21 @@
   {
    "fieldname": "permissions_section",
    "fieldtype": "Section Break",
-   "label": "Permissions"
+   "label": "What the Rep Can Do"
+  },
+  {
+   "fieldname": "allow_van_sales",
+   "fieldtype": "Check",
+   "label": "Can Sell from Van",
+   "default": "1",
+   "depends_on": "eval:doc.rep_type!='Order Taking'"
+  },
+  {
+   "fieldname": "allow_delivery",
+   "fieldtype": "Check",
+   "label": "Can Deliver Orders",
+   "depends_on": "eval:doc.rep_type!='Order Taking'",
+   "description": "Always on for Delivery reps"
   },
   {
    "fieldname": "allow_orders",
@@ -175,12 +194,25 @@
    "fieldname": "allow_sell_without_stock",
    "fieldtype": "Check",
    "label": "Sell Beyond Van Stock",
-   "description": "Van Sales: what the van lacks is recorded as an order from the main warehouse."
+   "description": "What is missing in the van becomes an order from the warehouse",
+   "depends_on": "eval:doc.allow_van_sales && doc.allow_orders"
   },
   {
    "fieldname": "allow_returns",
    "fieldtype": "Check",
    "label": "Can Take Returns",
+   "default": "1"
+  },
+  {
+   "fieldname": "allow_cash_refund",
+   "fieldtype": "Check",
+   "label": "Can Refund Cash on Returns",
+   "description": "Pay the customer back from the cash the rep holds"
+  },
+  {
+   "fieldname": "allow_edit_route",
+   "fieldtype": "Check",
+   "label": "Can Edit His Route",
    "default": "1"
   },
   {
@@ -199,6 +231,21 @@
    "label": "Hide Van Stock"
   },
   {
+   "fieldname": "allow_stock_requests",
+   "fieldtype": "Check",
+   "label": "Can Request Van Load / Unload",
+   "default": "1",
+   "depends_on": "eval:doc.warehouse",
+   "description": "Sends a Material Request to the warehouse; the storekeeper makes the transfer from it"
+  },
+  {
+   "fieldname": "allow_expenses",
+   "fieldtype": "Check",
+   "label": "Can Record Expenses",
+   "default": "1",
+   "description": "Paid from the rep's cash; types in Mandoob Settings"
+  },
+  {
    "fieldname": "max_discount_percent",
    "fieldtype": "Float",
    "label": "Max Discount %",
@@ -215,7 +262,8 @@
   {
    "fieldname": "payments_section",
    "fieldtype": "Section Break",
-   "label": "Payment Methods"
+   "label": "Money",
+   "description": "The first cash method's account is the rep's cash box: what he collects in cash stays there until he hands it over."
   },
   {
    "fieldname": "payment_methods",
@@ -223,6 +271,13 @@
    "label": "Payment Methods",
    "options": "Mandoob Payment Method",
    "description": "Cash and transfer methods the rep can record (cash, bank transfer, Sham Cash...). Give the rep his own accounts to know what he holds. Empty: only the default cash mode."
+  },
+  {
+   "fieldname": "handover_account",
+   "fieldtype": "Link",
+   "label": "Hand Cash Over To",
+   "options": "Account",
+   "description": "The main cash box or safe that receives the rep's cash. Empty: the company's default cash account."
   },
   {
    "fieldname": "customers_section",
@@ -243,28 +298,57 @@
    "options": "Customer Group"
   },
   {
+   "fieldname": "commission_section",
+   "fieldtype": "Section Break",
+   "label": "Sales Person and Commission"
+  },
+  {
+   "fieldname": "sales_person",
+   "fieldtype": "Link",
+   "label": "Sales Person",
+   "options": "Sales Person",
+   "description": "Created automatically from the rep's name if empty. ERPNext reports sales and commission per Sales Person."
+  },
+  {
+   "fieldname": "sales_team",
+   "fieldtype": "Link",
+   "label": "Sales Team",
+   "options": "Sales Person",
+   "description": "Group in the Sales Person tree, e.g. Damascus team"
+  },
+  {
+   "fieldname": "column_break_comm",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "commission_rate",
+   "fieldtype": "Float",
+   "label": "Commission %",
+   "description": "Of net sales (after discounts and returns). Saved on the Sales Person."
+  },
+  {
    "fieldname": "route_section",
    "fieldtype": "Section Break",
-   "label": "Route (خط السير)"
+   "label": "Weekly Route"
   },
   {
    "fieldname": "route",
    "fieldtype": "Table",
    "label": "Route Stops",
    "options": "Mandoob Route Stop",
-   "description": "Which shops to visit on which day, in order. Shops on the route are sent to the app even outside the territory."
+   "description": "The rep can also edit his route in the app"
   },
   {
    "fieldname": "delivery_section",
    "fieldtype": "Section Break",
-   "label": "Delivery"
+   "label": "Delivery Rep"
   },
   {
    "fieldname": "default_delivery_user",
    "fieldtype": "Link",
    "label": "Deliver Orders With",
    "options": "User",
-   "description": "Orders taken by this rep are assigned to this delivery rep. Can be changed on each Sales Order."
+   "description": "Orders taken by this rep go to this delivery rep"
   }
  ],
  "permissions": [

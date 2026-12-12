@@ -127,7 +127,22 @@ def bootstrap(device_id: str):
 			"low_stock_qty": flt(settings.low_stock_qty) if settings.low_stock_qty is not None else 5,
 			"payment_methods": _payment_methods(profile),
 			"route": [{"day": r.day, "customer": r.customer, "notes": r.notes} for r in profile.route],
+			"allow_van_sales": cint(profile.allow_van_sales) and bool(profile.warehouse) and profile.rep_type != "Order Taking",
+			"allow_delivery": cint(profile.allow_delivery) or profile.rep_type == "Delivery",
+			"allow_edit_route": cint(profile.allow_edit_route),
+			"allow_stock_requests": cint(profile.allow_stock_requests) and bool(profile.warehouse and profile.source_warehouse),
+			"allow_expenses": cint(profile.allow_expenses) and bool(settings.expense_types),
+			"allow_cash_refund": cint(profile.allow_cash_refund),
+			"commission_rate": flt(profile.commission_rate),
+			"order_lead_days": cint(settings.order_lead_days) or 1,
+			"expense_types": [
+				{"expense_type": t.expense_type, "max_amount": flt(t.max_amount), "needs_photo": cint(t.needs_photo)}
+				for t in settings.expense_types
+			],
 		},
+		"money": _money(profile),
+		"stock_requests": _stock_requests(profile),
+		"my_orders": _my_orders(profile) if (cint(profile.allow_orders) or profile.rep_type == "Order Taking") else [],
 		"currency": {
 			"code": currency,
 			"symbol": frappe.db.get_value("Currency", currency, "symbol") or currency,
@@ -140,8 +155,118 @@ def bootstrap(device_id: str):
 		},
 		"items": _items(profile),
 		"customers": customers,
-		"deliveries": _deliveries(profile) if profile.rep_type == "Delivery" else [],
+		"deliveries": _deliveries(profile) if _delivers(profile) else [],
 	}
+
+
+def _delivers(profile):
+	return bool(profile.warehouse) and (cint(profile.allow_delivery) or profile.rep_type == "Delivery")
+
+
+def _money(profile):
+	"""Cash the rep holds (his cash account's balance) and handovers not yet confirmed."""
+	try:
+		account = sync.cash_account(profile)
+	except frappe.ValidationError:
+		return {"own_cash_box": False, "held": 0, "pending_handovers": []}
+	own = account != frappe.get_cached_value("Company", profile.company, "default_cash_account")
+	pending = frappe.get_all(
+		"Payment Entry",
+		filters={"docstatus": 0, "payment_type": "Internal Transfer", "paid_from": account},
+		fields=["name", "posting_date", "paid_amount", "mandoob_receipt_no", "mandoob_client_id"],
+		order_by="posting_date asc",
+	)
+	return {
+		"own_cash_box": own,
+		"held": sync.account_balance(account, profile.company) if own else 0,
+		"pending_handovers": [
+			{"name": p.name, "date": str(p.posting_date), "amount": flt(p.paid_amount), "receipt_no": p.mandoob_receipt_no, "client_id": p.mandoob_client_id}
+			for p in pending
+		],
+		"can_hand_over": own and sync.handover_account(profile) not in (None, account),
+	}
+
+
+def _stock_requests(profile):
+	"""The rep's van load / unload requests: open ones and those of the last week."""
+	if not profile.warehouse:
+		return []
+	mrs = frappe.get_all(
+		"Material Request",
+		filters={"docstatus": 1, "mandoob_user": profile.user, "mandoob_kind": ("is", "set"), "modified": (">=", add_days(nowdate(), -7))},
+		fields=["name", "mandoob_kind", "transaction_date", "schedule_date", "status", "per_ordered", "mandoob_receipt_no", "mandoob_client_id"],
+		order_by="creation desc",
+		limit=30,
+	)
+	open_ = frappe.get_all(
+		"Material Request",
+		filters={"docstatus": 1, "mandoob_user": profile.user, "mandoob_kind": ("is", "set"), "per_ordered": ("<", 100), "status": ("not in", ["Stopped", "Cancelled"])},
+		fields=["name", "mandoob_kind", "transaction_date", "schedule_date", "status", "per_ordered", "mandoob_receipt_no", "mandoob_client_id"],
+		limit=30,
+	)
+	rows = {m.name: m for m in [*mrs, *open_]}
+	if not rows:
+		return []
+	lines = {}
+	for i in frappe.get_all(
+		"Material Request Item",
+		filters={"parent": ("in", list(rows))},
+		fields=["parent", "item_code", "item_name", "qty", "ordered_qty", "uom"],
+		order_by="idx asc",
+		limit_page_length=0,
+	):
+		lines.setdefault(i.parent, []).append(i)
+	return [
+		{
+			"name": m.name,
+			"kind": m.mandoob_kind,
+			"date": str(m.transaction_date),
+			"for_date": str(m.schedule_date),
+			"status": m.status,
+			"done_pct": flt(m.per_ordered),
+			"receipt_no": m.mandoob_receipt_no,
+			"client_id": m.mandoob_client_id,
+			"items": [
+				{"item_code": l.item_code, "item_name": l.item_name, "qty": flt(l.qty), "done": flt(l.ordered_qty), "uom": l.uom}
+				for l in lines.get(m.name, [])
+			],
+		}
+		for m in sorted(rows.values(), key=lambda x: x.name, reverse=True)
+	]
+
+
+def _my_orders(profile):
+	"""Orders this rep took: open ones and those of the last 30 days, with where they are."""
+	fields = ["name", "customer", "customer_name", "transaction_date", "delivery_date", "grand_total", "status", "per_delivered",
+		"mandoob_stage", "mandoob_delivery_user", "mandoob_receipt_no", "mandoob_client_id"]
+	base = {"docstatus": ("<", 2), "mandoob_user": profile.user, "company": profile.company}
+	rows = {
+		o.name: o
+		for o in [
+			*frappe.get_all("Sales Order", filters={**base, "transaction_date": (">=", add_days(nowdate(), -30))}, fields=fields, limit=200),
+			*frappe.get_all("Sales Order", filters={**base, "docstatus": 1, "per_delivered": ("<", 100), "status": ("not in", ["Closed", "Completed"])}, fields=fields, limit=200),
+		]
+	}
+	advance = sync.order_advance_left(list(rows))
+	names = {u: frappe.utils.get_fullname(u) for u in {o.mandoob_delivery_user for o in rows.values() if o.mandoob_delivery_user}}
+	return [
+		{
+			"name": o.name,
+			"customer": o.customer,
+			"customer_name": o.customer_name,
+			"date": str(o.transaction_date),
+			"delivery_date": str(o.delivery_date),
+			"total": flt(o.grand_total),
+			"status": o.status,
+			"delivered_pct": flt(o.per_delivered),
+			"stage": o.mandoob_stage,
+			"delivery_rep": names.get(o.mandoob_delivery_user),
+			"advance_left": flt(advance.get(o.name)),
+			"receipt_no": o.mandoob_receipt_no,
+			"client_id": o.mandoob_client_id,
+		}
+		for o in sorted(rows.values(), key=lambda x: (str(x.transaction_date), x.name), reverse=True)
+	]
 
 
 def _payment_methods(profile):
@@ -232,6 +357,14 @@ def _customer_names(profile):
 		filters["territory"] = ("in", [profile.territory, *get_descendants_of("Territory", profile.territory)])
 	names = set(frappe.get_all("Customer", filters=filters, pluck="name", limit_page_length=0))
 	names |= {r.customer for r in profile.route}
+	if _delivers(profile):
+		names |= set(
+			frappe.get_all(
+				"Sales Order",
+				filters={"docstatus": 1, "mandoob_delivery_user": profile.user, "per_delivered": ("<", 100), "status": ("not in", ["Closed", "Completed"])},
+				pluck="customer",
+			)
+		)
 	return names
 
 
@@ -373,12 +506,14 @@ def _deliveries(profile):
 			"status": ("not in", ["Closed", "Completed", "On Hold"]),
 			"per_delivered": ("<", 100),
 		},
-		fields=["name", "customer", "customer_name", "transaction_date", "delivery_date", "grand_total", "mandoob_receipt_no", "mandoob_user"],
+		fields=["name", "customer", "customer_name", "transaction_date", "delivery_date", "grand_total", "mandoob_receipt_no", "mandoob_user",
+			"mandoob_stage", "mandoob_notes"],
 		order_by="delivery_date asc, creation asc",
 		limit_page_length=0,
 	)
 	if not orders:
 		return []
+	advance = sync.order_advance_left([o.name for o in orders])
 	lines = {}
 	for i in frappe.get_all(
 		"Sales Order Item",
@@ -398,6 +533,9 @@ def _deliveries(profile):
 			"total": flt(o.grand_total),
 			"receipt_no": o.mandoob_receipt_no,
 			"taken_by": frappe.utils.get_fullname(o.mandoob_user) if o.mandoob_user else None,
+			"stage": o.mandoob_stage,
+			"notes": o.mandoob_notes,
+			"advance_left": flt(advance.get(o.name)),
 			"items": [
 				{
 					"so_detail": l.name,

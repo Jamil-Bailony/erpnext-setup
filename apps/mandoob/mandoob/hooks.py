@@ -21,8 +21,14 @@ scheduler_events = {
 	"hourly": ["mandoob.telegram.bot.send_daily_summaries"],
 }
 
+# Desk buttons for the warehouse: prepare / load an order into the delivery rep's van.
+doctype_js = {"Sales Order": "public/js/sales_order.js"}
+
 doc_events = {
-	"Sales Order": {"on_submit": "mandoob.telegram.bot.notify_new_order"},
+	"Sales Order": {
+		"on_submit": "mandoob.telegram.bot.notify_new_order",
+		"on_update_after_submit": "mandoob.telegram.bot.notify_order_change",
+	},
 	"Mandoob Sync Log": {
 		"after_insert": "mandoob.telegram.bot.notify_sync_problem",
 		"on_update": "mandoob.telegram.bot.notify_sync_problem",

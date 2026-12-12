@@ -1,0 +1,56 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 10:00:00.000000",
+ "modified": "2026-12-12 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "name": "Mandoob Expense Type",
+ "module": "Mandoob",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 1,
+ "fields": [
+  {
+   "fieldname": "expense_type",
+   "fieldtype": "Data",
+   "label": "Expense Type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "As the rep sees it, e.g. وقود، صيانة السيارة، طعام"
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Expense Account",
+   "options": "Account",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "max_amount",
+   "fieldtype": "Currency",
+   "label": "Max Amount per Expense",
+   "in_list_view": 1,
+   "description": "Empty: no limit"
+  },
+  {
+   "fieldname": "needs_photo",
+   "fieldtype": "Check",
+   "label": "Photo of Receipt Required",
+   "in_list_view": 1
+  }
+ ],
+ "field_order": [
+  "expense_type",
+  "account",
+  "max_amount",
+  "needs_photo"
+ ],
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "links": []
+}

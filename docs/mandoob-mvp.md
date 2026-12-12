@@ -1,6 +1,6 @@
 # Mandoob (مندوب): van sales MVP
 
-Status: v0.2 on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
+Status: v0.3 on branch `feat/mandoob-van-sales`, tested on the PC dev bench only. Not deployed.
 The Arabic guide ([mandoob-mvp.ar.md](mandoob-mvp.ar.md)) is the current, complete one; this file keeps the
 original brief.
 
@@ -11,7 +11,21 @@ from the order); returns against the customer's invoices at the price sold (cred
 payment methods per rep (cash into the rep's own cash account, bank transfer, Sham Cash with
 reference); customer statement (offline + full from the server); WhatsApp to the customer's
 number and receipt/statement as an image; shop location on the customer; install prompt;
-settlement report split into cash and transfers. Test users: see the Arabic guide, section 5.
+settlement report split into cash and transfers.
+
+v0.3 adds: a home screen grouped by permission (the delivery rep's main button is "deliver", no
+sale tile unless allowed); the rep edits his own weekly route; van load requests (for tomorrow,
+filled from today's sales) and unloads, both submitted Material Requests the storekeeper turns
+into a transfer; cash custody: each rep's own cash account is what he holds, expenses (Journal
+Entry with receipt photo, types and limits in Mandoob Settings), cash refunds on returns (Payment
+Entry from his box) and cash handovers (draft Internal Transfer the cashier submits, also from a
+Telegram button); orders with a delivery date and an optional advance (Payment Entry against the
+Sales Order, used up by the delivery invoice), "my orders" with the order's stage, and a Desk
+button that loads an order into the delivery rep's van; every rep linked to a Sales Person with a
+commission rate (ERPNext computes incentives; the settlement report shows them); the reference
+field only for transfers; the whole Desk side translated to Arabic (`translations/ar.csv`) and a
+"Mandoob" workspace with counters. The launch checklist is in the Arabic guide, section 11. Test
+users: see the Arabic guide, section 8.
 
 ## 1. The problem we sell against
 

@@ -18,7 +18,7 @@ S.hooks.status = () => {
 	if (["#/outbox", "#/settings"].includes(location.hash)) route();
 };
 S.hooks.refreshed = () => {
-	if (["", "#/", "#/route", "#/deliveries", "#/day"].includes(location.hash.split("?")[0])) route();
+	if (["", "#/", "#/route", "#/deliveries", "#/day", "#/money", "#/my-orders"].includes(location.hash.split("?")[0])) route();
 };
 
 // First run: one setup at a time (route() can be called again meanwhile, e.g. by the
@@ -59,12 +59,18 @@ function renderNoProfile() {
 const ROUTES = {
 	"": V.viewHome,
 	route: (p) => V.viewRoute(p),
+	"route-edit": (_, a) => V.viewRouteEdit(a[0]),
+	load: () => V.viewLoad(),
+	unload: () => V.viewUnload(),
+	money: () => V.viewMoney(),
+	expense: () => V.viewExpense(),
+	"my-orders": () => V.viewMyOrders(),
 	customers: (p) => V.viewCustomers(p),
 	customer: (_, a) => V.viewCustomer(a[0]),
 	"edit-customer": (_, a) => V.viewEditCustomer(a[0]),
 	"new-customer": (p) => V.viewNewCustomer(p),
 	cart: (_, a) => {
-		const mode = a[0] === "invoice" && P().rep_type !== "Van Sales" ? "order" : a[0];
+		const mode = a[0] === "invoice" && !P().allow_van_sales ? "order" : a[0];
 		return V.viewCart(mode, a[1]);
 	},
 	catalog: () => V.viewCatalog(),

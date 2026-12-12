@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 0,
  "creation": "2026-12-03 04:00:00.000000",
- "modified": "2026-12-07 10:00:00.000000",
+ "modified": "2026-12-12 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -45,7 +45,7 @@
    "fieldname": "op_type",
    "fieldtype": "Select",
    "label": "Type",
-   "options": "Invoice\nOrder\nDelivery\nReturn\nPayment\nCustomer\nCustomer Update\nVisit",
+   "options": "Invoice\nOrder\nDelivery\nReturn\nPayment\nCustomer\nCustomer Update\nVisit\nRoute\nLoad Request\nUnload\nExpense\nCash Handover",
    "read_only": 1,
    "in_standard_filter": 1,
    "in_list_view": 1

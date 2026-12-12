@@ -1,10 +1,10 @@
 // Screens. Each view renders into #app through shell() and wires its own handlers.
 
 import {
-	APP_VERSION, P, S, call, cartTotals, customerDocs, customerList, customerRef, deviceId, dropDraft, getCustomer,
-	isCustomerOf, itemByCode, lineRate, loadDraft, methodOf, methods, money, moneyHtml, offlineTooLong, opLines,
-	openDeliveries, pendingCount, problemCount, record, refreshData, returnableInvoices, saveDraft, sellable,
-	sessionInfo, syncNow, todayDocs, vanQty, variantsOf, findByBarcode,
+	APP_VERSION, P, S, asksRef, call, cartTotals, cashSummary, customerDocs, customerList, customerRef, deviceId, dropDraft,
+	getCustomer, isCustomerOf, itemByCode, lineRate, loadDraft, methodOf, methods, money, moneyHtml, myOrders, needsRef,
+	offlineTooLong, opLines, openDeliveries, pendingCount, problemCount, record, refreshData, returnableInvoices, routeStops,
+	saveDraft, sellable, sessionInfo, soldToday, stockRequests, syncNow, todayDocs, vanQty, variantsOf, findByBarcode,
 } from "./core.js";
 import { db } from "./db.js";
 import {
@@ -15,20 +15,22 @@ import {
 const $app = document.getElementById("app");
 const TYPE_AR = {
 	invoice: "فاتورة", order: "طلبية", delivery: "تسليم", return: "مرتجع", payment: "سند قبض",
-	customer: "عميل جديد", customer_update: "تعديل عميل", visit: "زيارة",
+	customer: "عميل جديد", customer_update: "تعديل عميل", visit: "زيارة", route_day: "تعديل خط السير",
+	load_request: "طلب تحميل", unload: "تفريغ للمستودع", expense: "مصروف", handover: "تسليم نقد",
 };
 const STATUS_AR = { pending: "بانتظار الإرسال", synced: "تم الإرسال", conflict: "يحتاج مراجعة", failed: "خطأ" };
 const REP_AR = { "Van Sales": "مندوب سيارة", "Order Taking": "مندوب طلبيات", Delivery: "مندوب توصيل" };
 const RETURN_REASONS = ["تالف", "منتهي الصلاحية أو قريب الانتهاء", "خطأ في الطلب", "لم يُبع عند العميل", "أخرى"];
 
-const canInvoice = () => P().rep_type === "Van Sales";
+const canInvoice = () => !!P().allow_van_sales;
 const canOrder = () => !!P().allow_orders && P().rep_type !== "Delivery";
-const isDelivery = () => P().rep_type === "Delivery";
+const isDelivery = () => !!P().allow_delivery;
 const enc = encodeURIComponent;
 
 // --- frame ------------------------------------------------------------------------------------
 
 export function shell(title, body, { back = "#/" } = {}) {
+	$app.onclick = null;
 	$app.innerHTML = `
 	<header class="bar">
 		${back ? `<a class="back" href="${back}" aria-label="رجوع">‹</a>` : `<span class="logo">مندوب</span>`}
@@ -139,39 +141,58 @@ export function viewHome() {
 	const docs = todayDocs();
 	const sum = (type, f) => docs.filter((d) => d.type === type).reduce((s, d) => s + Number(f(d.data) || 0), 0);
 	const sales = sum("invoice", (d) => d.total) + sum("delivery", (d) => d.total);
-	const received = sum("invoice", (d) => d.paid) + sum("delivery", (d) => d.paid) + sum("payment", (d) => d.amount);
 	const orders = docs.filter((d) => d.type === "order");
 	const route = routeToday();
 	const visited = route.filter((r) => r.done).length;
+	const cash = cashSummary();
+	const deliveries = isDelivery() ? openDeliveries() : [];
+	const fresh = deliveries.filter((o) => !(S.seenDeliveries || []).includes(o.name));
 	const warn = offlineTooLong()
 		? `<div class="alert red">مرّت أكثر من ${p.max_offline_days} أيام بدون مزامنة. اتصل بالإنترنت وزامن قبل البيع.</div>` : "";
 	const install = S.installEvt
 		? `<div class="alert install"><span>📲 ثبّت «مندوب» على هاتفك ليعمل كتطبيق، حتى بدون إنترنت.</span><button class="btn primary" data-action="install">تثبيت</button></div>`
 		: /iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone
 			? `<div class="alert install"><span>📲 للتثبيت على آيفون: زر المشاركة ← «إضافة إلى الشاشة الرئيسية».</span></div>` : "";
-	const tiles = [
-		route.length && `<a class="tile" href="#/route"><i>🗺️</i>خط اليوم<small>${visited}/${route.length}</small></a>`,
-		canInvoice() && `<a class="tile primary" href="#/customers?for=invoice"><i>🧾</i>بيع</a>`,
-		canOrder() && `<a class="tile ${canInvoice() ? "" : "primary"}" href="#/customers?for=order"><i>🛒</i>طلبية</a>`,
-		isDelivery() && `<a class="tile primary" href="#/deliveries"><i>📦</i>التوصيلات<small>${openDeliveries().length}</small></a>`,
-		`<a class="tile" href="#/customers?for=collect"><i>💵</i>تحصيل</a>`,
-		p.allow_returns && `<a class="tile" href="#/customers?for=return"><i>↩️</i>إرجاع</a>`,
-		`<a class="tile" href="#/customers?for=visit"><i>📍</i>زيارة</a>`,
-		`<a class="tile" href="#/customers"><i>👥</i>العملاء</a>`,
-		`<a class="tile" href="#/catalog"><i>📚</i>الأصناف</a>`,
-		`<a class="tile" href="#/day"><i>📊</i>ملخص اليوم</a>`,
-		`<a class="tile" href="#/settings"><i>⚙️</i>الإعدادات</a>`,
-	].filter(Boolean);
+	const news = fresh.length ? `<a class="alert info" href="#/deliveries">📦 وصلتك ${fresh.length} ${fresh.length > 1 ? "طلبيات جديدة" : "طلبية جديدة"} للتسليم ›</a>` : "";
+	const tile = (href, icon, label, { primary = false, small = "" } = {}) =>
+		`<a class="tile ${primary ? "primary" : ""}" href="${href}"><i>${icon}</i>${label}${small !== "" ? `<small>${small}</small>` : ""}</a>`;
+	const group = (title, tiles) => (tiles.filter(Boolean).length ? `<h3 class="grp">${title}</h3><nav class="grid">${tiles.filter(Boolean).join("")}</nav>` : "");
+	const main = canInvoice() ? "invoice" : canOrder() ? "order" : isDelivery() ? "delivery" : "";
+	const work = group("عمل اليوم", [
+		(route.length || p.allow_edit_route) && tile("#/route", "🗺️", "خط اليوم", { small: route.length ? `${visited}/${route.length}` : "فارغ" }),
+		canInvoice() && tile("#/customers?for=invoice", "🧾", "بيع", { primary: main === "invoice" }),
+		canOrder() && tile("#/customers?for=order", "🛒", "طلبية", { primary: main === "order" }),
+		isDelivery() && tile("#/deliveries", "📦", "تسليم الطلبيات", { primary: main === "delivery", small: deliveries.length }),
+		tile("#/customers?for=collect", "💵", "تحصيل"),
+		p.allow_returns && tile("#/customers?for=return", "↩️", "إرجاع"),
+		tile("#/customers?for=visit", "📍", "زيارة"),
+	]);
+	const van = p.warehouse ? group("السيارة", [
+		p.allow_stock_requests && tile("#/load", "🚚", "طلب تحميل"),
+		p.allow_stock_requests && tile("#/unload", "📤", "تفريغ للمستودع"),
+		tile("#/stock", "📦", "المخزون"),
+	]) : group("المخزون", [tile("#/stock", "🏬", "مخزون المستودع")]);
+	const moneyG = group("المال", [
+		tile("#/money", "👛", "المال معي", { small: cash.own ? money(cash.inHand) : "" }),
+		p.allow_expenses && tile("#/expense", "⛽", "مصروف"),
+		tile("#/day", "📊", "ملخص اليوم"),
+	]);
+	const more = group("المزيد", [
+		tile("#/customers", "👥", "العملاء"),
+		tile("#/catalog", "📚", "الأصناف"),
+		canOrder() && tile("#/my-orders", "📋", "طلبياتي"),
+		tile("#/settings", "⚙️", "الإعدادات"),
+	]);
 	shell(
 		p.full_name,
-		`${warn}${install}
+		`${warn}${install}${news}
 		<section class="cards">
 			<div class="card stat"><span>مبيعات اليوم</span><b>${moneyHtml(sales)}</b><small>${docs.filter((d) => d.type === "invoice" || d.type === "delivery").length} فاتورة</small></div>
-			<div class="card stat"><span>المقبوضات</span><b>${moneyHtml(received)}</b><small>نقد وحوالات</small></div>
-			<div class="card stat"><span>الطلبيات</span><b>${orders.length}</b><small>${moneyHtml(orders.reduce((s, d) => s + Number(d.data.total), 0))}</small></div>
+			${cash.own ? `<div class="card stat"><span>معك نقدًا</span><b>${moneyHtml(cash.inHand)}</b><small>${cash.pending ? `سلّمت ${moneyHtml(cash.pending)}` : "في عهدتك"}</small></div>` : ""}
+			${canOrder() ? `<div class="card stat"><span>الطلبيات</span><b>${orders.length}</b><small>${moneyHtml(orders.reduce((s, d) => s + Number(d.data.total), 0))}</small></div>` : ""}
 		</section>
-		<nav class="grid">${tiles.join("")}</nav>
-		<p class="muted small center-text">${esc(REP_AR[p.rep_type] || "")} · آخر مزامنة: ${S.lastSyncOk ? new Date(S.lastSyncOk).toLocaleString("ar-SY") : "—"}${p.warehouse ? ` · ${esc(p.warehouse)}` : ""}</p>
+		${work}${van}${moneyG}${more}
+		<p class="muted small center-text">${esc(REP_AR[p.rep_type] || "")} · آخر مزامنة: ${S.lastSyncOk ? new Date(S.lastSyncOk).toLocaleString("ar-SY") : "—"}</p>
 		<button class="btn wide" data-action="sync">مزامنة الآن</button>`,
 		{ back: null }
 	);
@@ -182,16 +203,68 @@ export function viewHome() {
 function routeFor(day) {
 	const list = customerList();
 	const today_ = todayDocs();
-	return (P().route || [])
+	return routeStops()
 		.filter((r) => r.day === day)
 		.map((r) => {
-			const c = list.find((x) => x.name === r.customer);
+			const c = list.find((x) => (r.customer ? x.name === r.customer : x.client_id === r.customer_client_id));
 			const docs = c ? today_.filter((d) => isCustomerOf(c, d.data)) : [];
 			return { ...r, c, done: docs.length > 0, types: [...new Set(docs.map((d) => d.type))] };
 		})
 		.filter((r) => r.c);
 }
 const routeToday = () => routeFor(todayName());
+
+// The rep picks the shops of a weekday and their order.
+export function viewRouteEdit(day) {
+	if (!DAY_AR[day]) return go("#/route");
+	const all = customerList();
+	const keyOf = (r) => (r.customer ? r.customer : `new:${r.customer_client_id}`);
+	let keys = routeStops().filter((r) => r.day === day).map(keyOf).filter((k) => all.some((c) => c.key === k));
+	shell(
+		`خط يوم ${DAY_AR[day]}`,
+		`<p class="muted">رتّب المحلات بترتيب زيارتك. أضف من القائمة بالأسفل.</p>
+		<ol class="list" id="stops"></ol>
+		<button class="btn primary wide big" id="save">حفظ خط ${DAY_AR[day]}</button>
+		<h3>إضافة عميل</h3>
+		<div class="search"><input id="q" type="search" placeholder="ابحث بالاسم أو الهاتف" autocomplete="off"></div>
+		<ul class="list" id="pick"></ul>`,
+		{ back: `#/route?day=${day}` }
+	);
+	const byKey = (k) => all.find((c) => c.key === k);
+	const drawStops = () => {
+		document.getElementById("stops").innerHTML = keys.map((k, i) => `<li><div class="li"><b>${i + 1}. ${esc(byKey(k).customer_name)}</b>
+			<span class="mini"><button class="icon" data-up="${i}" aria-label="أعلى" ${i ? "" : "disabled"}>⬆️</button><button class="icon" data-down="${i}" aria-label="أسفل" ${i < keys.length - 1 ? "" : "disabled"}>⬇️</button><button class="icon" data-del="${i}" aria-label="حذف">✖️</button></span></div></li>`).join("")
+			|| `<li class="muted center-text">لا يوجد عملاء بعد</li>`;
+	};
+	const drawPick = () => {
+		const q = document.getElementById("q").value.trim().toLowerCase();
+		document.getElementById("pick").innerHTML = all.filter((c) => !keys.includes(c.key) && (!q || c.customer_name.toLowerCase().includes(q) || (c.mobile || "").includes(q))).slice(0, 40)
+			.map((c) => `<li><button class="li wide-btn" data-add="${esc(c.key)}"><b>➕ ${esc(c.customer_name)}</b><small>${esc(c.address || c.mobile || "")}</small></button></li>`).join("")
+			|| `<li class="muted center-text">لا توجد نتائج</li>`;
+	};
+	$app.onclick = (e) => {
+		const b = e.target.closest("button");
+		if (!b) return;
+		const swap = (i, j) => ([keys[i], keys[j]] = [keys[j], keys[i]]);
+		if (b.dataset.add) keys.push(b.dataset.add);
+		else if (b.dataset.up) swap(+b.dataset.up, +b.dataset.up - 1);
+		else if (b.dataset.down) swap(+b.dataset.down, +b.dataset.down + 1);
+		else if (b.dataset.del) keys.splice(+b.dataset.del, 1);
+		else return;
+		drawStops();
+		drawPick();
+	};
+	document.getElementById("q").oninput = drawPick;
+	document.getElementById("save").onclick = async (e) => {
+		e.stopPropagation();
+		await record("route_day", { day, customers: keys.map((k) => customerRef(byKey(k))) });
+		toast(`تم حفظ خط يوم ${DAY_AR[day]}`, "ok");
+		$app.onclick = null;
+		go(`#/route?day=${day}`);
+	};
+	drawStops();
+	drawPick();
+}
 
 export function viewRoute(params) {
 	const day = params.get("day") || todayName();
@@ -202,12 +275,13 @@ export function viewRoute(params) {
 		"خط السير",
 		`<div class="tabs">${order.map((d) => `<a class="tab ${d === day ? "on" : ""}" href="#/route?day=${d}">${DAY_AR[d]}${d === todayName() ? " •" : ""}</a>`).join("")}</div>
 		${day === todayName() && stops.length ? `<p class="muted">زرت ${stops.filter((s) => s.done).length} من ${stops.length}</p>` : ""}
+		${P().allow_edit_route ? `<a class="btn wide ghost" href="#/route-edit/${day}">✏️ تعديل عملاء يوم ${DAY_AR[day]}</a>` : ""}
 		<ol class="list route">${stops.map((s) => `<li><div class="li">
 			<a href="#/customer/${enc(s.c.key)}"><b>${s.done ? "✅" : "⬜"} ${esc(s.c.customer_name)}</b>
 			<small>${s.types.map((t) => icons[t] || "").join(" ")} ${esc(s.notes || s.c.address || "")}</small></a>
 			<div class="end"><span class="${balanceClass(s.c.balance)}">${moneyHtml(s.c.balance)}</span>
 			<span class="mini">${s.c.lat ? `<a href="${mapLink(s.c.lat, s.c.lng)}" target="_blank" rel="noopener">🧭</a>` : ""}${s.c.mobile ? `<a href="tel:${esc(s.c.mobile)}">📞</a>` : ""}</span></div></div></li>`).join("") ||
-			`<li class="muted center-text">لا يوجد خط لهذا اليوم. يضيفه المدير في ملف المندوب (Route Stops).</li>`}</ol>`
+			`<li class="muted center-text">لا يوجد عملاء لهذا اليوم.${P().allow_edit_route ? " اضغط «تعديل» لإضافتهم." : " يضيفهم المدير."}</li>`}</ol>`
 	);
 }
 
@@ -285,7 +359,7 @@ export function viewCustomer(key) {
 }
 
 function docAmount(d) {
-	return { invoice: d.data.total, delivery: d.data.total, order: d.data.total, return: d.data.total, payment: d.data.amount }[d.type];
+	return { invoice: d.data.total, delivery: d.data.total, order: d.data.total, return: d.data.total, payment: d.data.amount, expense: d.data.amount, handover: d.data.amount }[d.type];
 }
 
 export function docRow(d) {
@@ -454,7 +528,7 @@ export async function viewCart(mode, key) {
 		};
 		const methodsHtml = methods().map((m) => `<option value="${esc(m.mode_of_payment)}" ${m.mode_of_payment === (draft.method || methods()[0].mode_of_payment) ? "selected" : ""}>${esc(m.label)}</option>`).join("");
 		const method = methodOf(draft.method);
-		const paid = draft.paid ?? t.total;
+		const paid = isInv ? (draft.paid ?? t.total) : Number(draft.paid || 0);
 		el.innerHTML = `<h3>السلة (${draft.lines.length})</h3><ul class="list">${draft.lines.map((l, i) => `<li class="line">
 			<div class="ln-name"><b>${esc(l.item_name)}</b>
 				<span class="ln-price">${p.allow_rate_change ? `<input class="rate" type="number" inputmode="decimal" min="0" step="any" data-i="${i}" data-f="price" value="${l.price}">` : moneyHtml(l.price)}
@@ -468,11 +542,16 @@ export async function viewCart(mode, key) {
 				<div class="row muted"><span>قيمة الحسم</span><span>${moneyHtml(t.discount)}</span></div>` : ""}
 				<div class="row big"><span>الإجمالي</span><b>${moneyHtml(t.total)}</b></div>
 				${isInv ? `<label class="row"><span>طريقة الدفع</span><select id="method">${methodsHtml}</select></label>
-				<label class="row"><span>المدفوع</span><input id="paid" type="number" inputmode="decimal" min="0" step="any" value="${round2(paid)}" ${p.allow_credit ? "" : "readonly"}></label>
-				${method.needs_reference ? `<label class="row"><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60" value="${esc(draft.reference || "")}"></label>` : ""}
-				<div class="row"><span>المتبقي على العميل (آجل)</span><b>${moneyHtml(t.total - paid)}</b></div>
+				<label class="row"><span>المدفوع</span><input id="paid" type="number" inputmode="decimal" min="0" step="any" value="${round2(paid)}" ${p.allow_credit || c.balance > 0 ? "" : "readonly"}></label>
+				${asksRef(method) ? `<label class="row"><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60" value="${esc(draft.reference || "")}"></label>` : ""}
+				${paid > t.total ? `<div class="row ok-text"><span>منها عن الرصيد السابق</span><b>${moneyHtml(paid - t.total)}</b></div>`
+					: `<div class="row"><span>المتبقي على العميل (آجل)</span><b>${moneyHtml(t.total - paid)}</b></div>`}
 				<div class="row muted"><span>رصيد العميل بعد الفاتورة</span><span>${moneyHtml(c.balance + t.total - paid)}</span></div>`
-				: `<label class="row"><span>تاريخ التسليم</span><input id="ddate" type="date" value="${esc(draft.delivery_date || addDays(1))}" min="${today()}"></label>`}
+				: `<label class="row"><span>موعد التسليم</span><input id="ddate" type="date" value="${esc(draft.delivery_date || addDays(p.order_lead_days || 1))}" min="${today()}"></label>
+				<label class="row"><span>دفعة مقدمة (اختياري)</span><input id="paid" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${draft.paid ? round2(draft.paid) : ""}"></label>
+				${draft.paid ? `<label class="row"><span>طريقة الدفع</span><select id="method">${methodsHtml}</select></label>
+				${asksRef(method) ? `<label class="row"><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60" value="${esc(draft.reference || "")}"></label>` : ""}
+				<div class="row"><span>المتبقي عند التسليم</span><b>${moneyHtml(t.total - draft.paid)}</b></div>` : ""}`}
 				<label class="field"><span>ملاحظات</span><input id="notes" type="text" maxlength="200" value="${esc(draft.notes || "")}"></label>
 			</div>
 			${c.credit_limit && isInv && c.balance + t.total - paid > c.credit_limit ? `<div class="alert red">سيتجاوز العميل حد الائتمان.</div>` : ""}
@@ -512,7 +591,12 @@ export async function viewCart(mode, key) {
 		const on = (id, f) => { const x = document.getElementById(id); if (x) x.onchange = () => { f(x); drawCart(); save(); }; };
 		on("dpct", (x) => (draft.discountPct = Math.min(Number(p.max_discount_percent), Math.max(0, Number(x.value || 0))), draft.paid = null));
 		on("method", (x) => (draft.method = x.value));
-		on("paid", (x) => (draft.paid = Math.max(0, Number(x.value || 0))));
+		on("paid", (x) => {
+			let v = Math.max(0, Number(x.value || 0));
+			const cap = isInv ? round2(t.total + Math.max(0, c.balance)) : t.total;
+			if (v > cap) { toast(isInv ? `أقصى مبلغ ${num(cap)} (الفاتورة + الرصيد السابق)` : "الدفعة أكبر من الطلبية", "warn"); v = cap; }
+			draft.paid = v;
+		});
 		on("ref", (x) => (draft.reference = x.value.trim()));
 		on("ddate", (x) => (draft.delivery_date = x.value));
 		on("notes", (x) => (draft.notes = x.value.trim()));
@@ -527,11 +611,16 @@ export async function viewCart(mode, key) {
 	};
 	const saveOrder = async (lines = draft.lines, quiet = false) => {
 		const t = cartTotals(lines, draft.discountPct);
-		if (!quiet && !confirm(`إرسال طلبية بقيمة ${num(t.total)} إلى المستودع؟`)) return null;
+		const advance = quiet ? 0 : round2(Math.min(t.total, Number(draft.paid || 0)));
+		const method = methodOf(draft.method);
+		if (advance && needsRef(method) && !draft.reference) return toast("أدخل رقم الحوالة", "warn"), null;
+		const when = draft.delivery_date || addDays(p.order_lead_days || 1);
+		if (!quiet && !confirm(`إرسال طلبية بقيمة ${num(t.total)} إلى المستودع؟\nموعد التسليم: ${when}${advance ? `\nدفعة مقدمة: ${num(advance)} (${method.label})` : ""}`)) return null;
 		const doc = await record(
 			"order",
-			{ ...customerRef(c), items: opLines(lines), discount_amount: t.discount, total: t.total, delivery_date: draft.delivery_date || addDays(1), notes: draft.notes || "" },
-			{ customer_name: c.customer_name }
+			{ ...customerRef(c), items: opLines(lines), discount_amount: t.discount, total: t.total, delivery_date: when, notes: draft.notes || "",
+				...(advance ? { paid: advance, method: method.mode_of_payment, reference: asksRef(method) ? draft.reference || "" : "" } : {}) },
+			{ customer_name: c.customer_name, method_label: advance ? method.label : "", balance_after: round2(c.balance - advance) }
 		);
 		if (!quiet) await finish(doc);
 		return doc;
@@ -549,9 +638,9 @@ export async function viewCart(mode, key) {
 		}
 		const t = cartTotals(vanLines, draft.discountPct);
 		const method = methodOf(draft.method);
-		const paid = round2(Math.min(t.total, Math.max(0, Number(document.getElementById("paid")?.value ?? t.total))));
+		const paid = round2(Math.min(t.total + Math.max(0, c.balance), Math.max(0, Number(document.getElementById("paid")?.value ?? t.total))));
 		if (!p.allow_credit && paid < t.total) return toast("البيع الآجل غير مسموح، يجب دفع كامل المبلغ", "warn");
-		if (method.needs_reference && paid > 0 && !draft.reference) return toast("أدخل رقم الحوالة", "warn");
+		if (needsRef(method) && paid > 0 && !draft.reference) return toast("أدخل رقم الحوالة", "warn");
 		const msg = vanLines.length
 			? `حفظ فاتورة بقيمة ${num(t.total)}، المدفوع ${num(paid)} (${method.label})؟${orderLines.length ? `\nوطلبية من المستودع لـ ${orderLines.length} صنف.` : ""}`
 			: `لا يوجد شيء في السيارة. إرسال طلبية من المستودع؟`;
@@ -560,7 +649,7 @@ export async function viewCart(mode, key) {
 		if (vanLines.length)
 			doc = await record(
 				"invoice",
-				{ ...customerRef(c), items: opLines(vanLines), discount_amount: t.discount, total: t.total, paid, method: method.mode_of_payment, reference: draft.reference || "", notes: draft.notes || "" },
+				{ ...customerRef(c), items: opLines(vanLines), discount_amount: t.discount, total: t.total, paid, method: method.mode_of_payment, reference: asksRef(method) ? draft.reference || "" : "", notes: draft.notes || "" },
 				{ customer_name: c.customer_name, balance_after: round2(c.balance + t.total - paid), method_label: method.label }
 			);
 		if (orderLines.length) {
@@ -631,7 +720,7 @@ export function viewCollect(key) {
 			${c.last_payment ? `<div class="row muted"><span>آخر دفعة</span><span>${moneyHtml(c.last_payment.amount)} · ${esc(c.last_payment.date)}</span></div>` : ""}</div>
 		<div class="choices" id="methods">${methods().map((m, i) => `<button class="choice ${i ? "" : "selected"}" data-m="${esc(m.mode_of_payment)}">${m.type === "cash" ? "💵" : "🏦"} ${esc(m.label)}</button>`).join("")}</div>
 		<label class="field"><span>المبلغ المستلم</span><input id="amount" type="number" inputmode="decimal" min="0" step="any" value="${c.balance > 0 ? round2(c.balance) : ""}"></label>
-		<label class="field" id="refbox" hidden><span>رقم الحوالة / العملية</span><input id="ref" type="text" maxlength="60"></label>
+		<label class="field" id="refbox" hidden><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60"></label>
 		<label class="field"><span>ملاحظة</span><input id="notes" type="text" maxlength="140"></label>
 		<button class="btn primary wide big" id="save">حفظ سند القبض</button>
 		<a class="btn wide ghost" href="#/statement/${enc(key)}">📄 كشف حساب العميل</a>`,
@@ -640,16 +729,16 @@ export function viewCollect(key) {
 	const refbox = document.getElementById("refbox");
 	const setMethod = (m) => {
 		method = m;
-		refbox.hidden = !m.needs_reference;
+		refbox.hidden = !asksRef(m);
 		document.querySelectorAll("#methods .choice").forEach((b) => b.classList.toggle("selected", b.dataset.m === m.mode_of_payment));
 	};
 	document.getElementById("methods").onclick = (e) => { const b = e.target.closest(".choice"); if (b) setMethod(methodOf(b.dataset.m)); };
 	setMethod(method);
 	document.getElementById("save").onclick = async () => {
 		const amount = round2(Number(document.getElementById("amount").value || 0));
-		const ref = document.getElementById("ref").value.trim();
+		const ref = asksRef(method) ? document.getElementById("ref").value.trim() : "";
 		if (amount <= 0) return toast("أدخل المبلغ", "warn");
-		if (method.needs_reference && !ref) return toast("أدخل رقم الحوالة", "warn");
+		if (needsRef(method) && !ref) return toast("أدخل رقم الحوالة", "warn");
 		if (!confirm(`استلام ${num(amount)} (${method.label}) من ${c.customer_name}؟`)) return;
 		const doc = await record(
 			"payment",
@@ -668,7 +757,8 @@ function statementLines(c) {
 		const a = docAmount(d);
 		if (d.type === "invoice" || d.type === "delivery") lines.push({ date: d.time.slice(0, 10), label: `${TYPE_AR[d.type]} ${d.receipt_no}`, debit: a, credit: d.data.paid || 0, note: STATUS_AR[d.status] });
 		if (d.type === "payment") lines.push({ date: d.time.slice(0, 10), label: `دفعة ${d.receipt_no}`, debit: 0, credit: a, note: d.method_label || "" });
-		if (d.type === "return") lines.push({ date: d.time.slice(0, 10), label: `مرتجع ${d.receipt_no}`, debit: 0, credit: a, note: "" });
+		if (d.type === "return") lines.push({ date: d.time.slice(0, 10), label: `مرتجع ${d.receipt_no}`, debit: d.data.refund || 0, credit: a, note: d.data.refund ? "أُعيد نقدًا" : "" });
+		if (d.type === "order" && d.data.paid) lines.push({ date: d.time.slice(0, 10), label: `دفعة مقدمة ${d.receipt_no}`, debit: 0, credit: d.data.paid, note: d.method_label || "" });
 	}
 	return lines.sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 20);
 }
@@ -741,6 +831,7 @@ export function viewReturn(key) {
 			<label class="field"><span>سبب الإرجاع</span><select id="reason">${RETURN_REASONS.map((r) => `<option>${r}</option>`).join("")}</select></label>
 			<label class="field"><span>التفاصيل</span><input id="details" type="text" maxlength="200"></label>
 			<div class="card totals"><div class="row big"><span>قيمة المرتجع</span><b id="rtotal">${moneyHtml(0)}</b></div>
+			${P().allow_cash_refund ? `<label class="row check"><input type="checkbox" id="refund"><span>أعطِ العميل المبلغ نقدًا الآن (من المال الذي معك)</span></label>` : ""}
 			<div class="row muted"><span>رصيد العميل بعد الإرجاع</span><span id="rafter">${moneyHtml(c.balance)}</span></div></div>
 			<button class="btn primary wide big" id="save">حفظ المرتجع</button>`
 			: `<p class="muted center-text">لا توجد فواتير حديثة لهذا العميل يمكن الإرجاع منها.</p>`,
@@ -749,12 +840,14 @@ export function viewReturn(key) {
 	if (!invs.length) return;
 	const lineOf = (k) => { const [ii, li] = k.split(":").map(Number); const inv = invs[ii]; return [inv, inv.lines.filter((l) => l.left > 0)[li]]; };
 	const totalOf = (inv) => round2(inv.lines.filter((l) => l.left > 0).reduce((s, l, li) => s + round2((qty[`${invs.indexOf(inv)}:${li}`] || 0) * l.net_rate), 0));
+	const refundEl = document.getElementById("refund");
 	const recalc = () => {
 		const t = round2(invs.reduce((s, inv) => s + totalOf(inv), 0));
 		document.getElementById("rtotal").textContent = money(t);
-		document.getElementById("rafter").textContent = money(c.balance - t);
+		document.getElementById("rafter").textContent = money(refundEl?.checked ? c.balance : c.balance - t);
 		return t;
 	};
+	if (refundEl) refundEl.onchange = recalc;
 	$app.querySelectorAll("input[data-k]").forEach((inp) => (inp.oninput = () => {
 		const [, l] = lineOf(inp.dataset.k);
 		let v = Math.max(0, Number(inp.value || 0));
@@ -766,17 +859,19 @@ export function viewReturn(key) {
 		const total = recalc();
 		if (total <= 0) return toast("اختر كمية للإرجاع", "warn");
 		const reason = `${document.getElementById("reason").value}${document.getElementById("details").value.trim() ? `: ${document.getElementById("details").value.trim()}` : ""}`;
-		if (!confirm(`حفظ مرتجع بقيمة ${num(total)}؟ سيُخصم من رصيد العميل.`)) return;
+		const refund = !!refundEl?.checked;
+		if (refund && total > cashSummary().inHand) return toast(`معك نقدًا ${num(cashSummary().inHand)} فقط`, "warn");
+		if (!confirm(refund ? `حفظ مرتجع بقيمة ${num(total)} وإعطاء العميل المبلغ نقدًا؟` : `حفظ مرتجع بقيمة ${num(total)}؟ سيُخصم من رصيد العميل.`)) return;
 		let first = null, balance = c.balance;
 		for (const [ii, inv] of invs.entries()) {
 			const items = inv.lines.filter((l) => l.left > 0).map((l, li) => ({ l, q: qty[`${ii}:${li}`] || 0 })).filter((x) => x.q > 0)
 				.map(({ l, q }) => ({ item_code: l.item_code, item_name: l.item_name, si_detail: l.si_detail, qty: q, net_rate: l.net_rate }));
 			if (!items.length) continue;
 			const t = totalOf(inv);
-			balance = round2(balance - t);
+			if (!refund) balance = round2(balance - t);
 			const doc = await record(
 				"return",
-				{ ...customerRef(c), against: inv.against, against_client_id: inv.against_client_id, items, total: t, reason },
+				{ ...customerRef(c), against: inv.against, against_client_id: inv.against_client_id, items, total: t, reason, ...(refund ? { refund: t } : {}) },
 				{ customer_name: c.customer_name, balance_after: balance, against_label: inv.label }
 			);
 			first = first || doc;
@@ -823,13 +918,22 @@ export function viewVisit(key) {
 
 // --- deliveries ----------------------------------------------------------------------------------
 
-export function viewDeliveries() {
+const STAGE_AR = { New: "جديدة", Preparing: "قيد التجهيز", Loaded: "محمّلة في السيارة" };
+
+export async function viewDeliveries() {
 	const list = openDeliveries();
+	S.seenDeliveries = list.map((o) => o.name);
+	await db.kv("seenDeliveries", S.seenDeliveries);
+	const custs = customerList();
 	shell(
-		"التوصيلات",
-		`<ul class="list">${list.map((o) => `<li><a href="#/delivery/${enc(o.name)}"><div><b>${esc(o.customer_name)}</b>
-			<small><bdi>${esc(o.name)}</bdi> · تسليم ${esc(o.delivery_date)} · ${o.items.length} صنف${o.taken_by ? ` · ${esc(o.taken_by)}` : ""}</small></div>
-			<b>${moneyHtml(o.items.reduce((s, l) => s + l.pending * l.net_rate, 0))}</b></a></li>`).join("") || `<li class="muted center-text">لا توجد طلبيات للتسليم. يُسندها المدير أو تأتي من مندوب الطلبيات.</li>`}</ul>`
+		"تسليم الطلبيات",
+		`<ul class="list">${list.map((o) => {
+			const c = custs.find((x) => x.name === o.customer);
+			const due = Math.max(0, o.items.reduce((s, l) => s + l.pending * l.net_rate, 0) - o.advance_left);
+			return `<li><a href="#/delivery/${enc(o.name)}"><div><b>${esc(o.customer_name)}</b>
+			<small>📅 ${esc(o.delivery_date)}${o.delivery_date < today() ? " ⚠️ متأخرة" : ""} · ${o.items.length} صنف${o.stage ? ` · ${STAGE_AR[o.stage] || ""}` : ""}${c?.address ? ` · ${esc(c.address)}` : ""}</small></div>
+			<div class="end"><b>${moneyHtml(due)}</b><small class="muted">للتحصيل</small></div></a></li>`;
+		}).join("") || `<li class="muted center-text">لا توجد طلبيات للتسليم الآن.</li>`}</ul>`
 	);
 }
 
@@ -837,47 +941,78 @@ export function viewDelivery(name) {
 	const o = openDeliveries().find((x) => x.name === name);
 	if (!o) return go("#/deliveries");
 	const c = customerList().find((x) => x.name === o.customer) || { customer_name: o.customer_name, name: o.customer, key: o.customer, balance: 0 };
+	const others = openDeliveries().filter((x) => x.customer === o.customer && x.name !== o.name);
 	const stock = vanQty();
 	const qty = {};
 	for (const l of o.items) qty[l.so_detail] = Math.min(l.pending, Math.max(0, stock[l.item_code] || 0));
 	let method = methods()[0];
+	const phone = intlPhone(c.mobile, P().country_code);
 	shell(
 		`تسليم: ${o.customer_name}`,
-		`<p class="muted"><bdi>${esc(o.name)}</bdi> · ${o.taken_by ? `أخذها ${esc(o.taken_by)} · ` : ""}تسليم ${esc(o.delivery_date)}</p>
+		`<div class="card">
+			<div class="row"><span>الطلبية</span><span><bdi>${esc(o.receipt_no || o.name)}</bdi>${o.stage ? ` · ${STAGE_AR[o.stage] || ""}` : ""}</span></div>
+			<div class="row"><span>موعد التسليم</span><b class="${o.delivery_date < today() ? "debt" : ""}">${esc(o.delivery_date)}</b></div>
+			${o.taken_by ? `<div class="row"><span>أخذها</span><span>${esc(o.taken_by)}</span></div>` : ""}
+			${c.address ? `<div class="row"><span>العنوان</span><span>${esc(c.address)}</span></div>` : ""}
+			${o.notes ? `<div class="row"><span>ملاحظات</span><b>${esc(o.notes)}</b></div>` : ""}
+			<div class="contact">${c.mobile ? `<a class="btn small" href="tel:${esc(c.mobile)}">📞 اتصال</a><button class="btn small" id="wa">💬 واتساب</button>` : ""}
+				${c.lat ? `<a class="btn small" href="${mapLink(c.lat, c.lng)}" target="_blank" rel="noopener">🧭 الطريق</a>` : `<span class="muted small">لا يوجد موقع مسجّل</span>`}</div>
+		</div>
+		${others.length ? `<div class="alert info">لهذا العميل ${others.length} ${others.length > 1 ? "طلبيات أخرى" : "طلبية أخرى"} للتسليم: ${others.map((x) => `<a href="#/delivery/${enc(x.name)}"><bdi>${esc(x.receipt_no || x.name)}</bdi></a>`).join("، ")}</div>` : ""}
+		<h3>الأصناف</h3>
 		<ul class="list">${o.items.map((l) => `<li class="line"><div class="ln-name"><b>${esc(l.item_name)}</b>
-			<small>مطلوب ${num(l.pending, 3)} · في السيارة ${num(stock[l.item_code] || 0, 3)} · ${moneyHtml(l.net_rate)}</small></div>
+			<small>مطلوب ${num(l.pending, 3)} · في سيارتك ${num(stock[l.item_code] || 0, 3)} · ${moneyHtml(l.net_rate)}</small></div>
 			<input type="number" inputmode="decimal" min="0" max="${l.pending}" step="any" data-d="${esc(l.so_detail)}" value="${qty[l.so_detail]}"></li>`).join("")}</ul>
-		<div class="card totals"><div class="row big"><span>إجمالي المسلَّم</span><b id="dtotal"></b></div>
+		<div class="card totals">
+			<div class="row"><span>قيمة المسلَّم</span><b id="dtotal"></b></div>
+			${o.advance_left ? `<div class="row ok-text"><span>دفعة مقدمة سابقة</span><b id="dadv"></b></div>` : ""}
+			<div class="row big"><span>المطلوب الآن</span><b id="ddue"></b></div>
+			<div class="row muted"><span>رصيد العميل قبل التسليم</span><span>${moneyHtml(c.balance)}</span></div>
 			<label class="row"><span>طريقة الدفع</span><select id="method">${methods().map((m) => `<option value="${esc(m.mode_of_payment)}">${esc(m.label)}</option>`).join("")}</select></label>
-			<label class="row"><span>المدفوع</span><input id="paid" type="number" inputmode="decimal" min="0" step="any"></label>
-			<label class="row" id="refrow" hidden><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60"></label></div>
+			<label class="row"><span>المستلم من العميل</span><input id="paid" type="number" inputmode="decimal" min="0" step="any"></label>
+			<label class="row" id="refrow" hidden><span>رقم الحوالة</span><input id="ref" type="text" maxlength="60"></label>
+			<div class="row muted"><span>رصيد العميل بعد التسليم</span><span id="dafter"></span></div>
+		</div>
 		<button class="btn primary wide big" id="save">تأكيد التسليم</button>`,
 		{ back: "#/deliveries" }
 	);
 	const total = () => round2(o.items.reduce((s, l) => s + round2((qty[l.so_detail] || 0) * l.net_rate), 0));
+	const advUsed = () => round2(Math.min(o.advance_left || 0, total()));
 	const paidEl = document.getElementById("paid");
-	const upd = () => { document.getElementById("dtotal").textContent = money(total()); paidEl.value = total(); };
+	const after = () => (document.getElementById("dafter").textContent = money(c.balance + total() - Number(paidEl.value || 0)));
+	const upd = () => {
+		document.getElementById("dtotal").textContent = money(total());
+		if (o.advance_left) document.getElementById("dadv").textContent = `− ${money(advUsed())}`;
+		document.getElementById("ddue").textContent = money(total() - advUsed());
+		paidEl.value = round2(total() - advUsed());
+		after();
+	};
+	paidEl.oninput = after;
 	$app.querySelectorAll("input[data-d]").forEach((inp) => (inp.onchange = () => {
 		const l = o.items.find((x) => x.so_detail === inp.dataset.d);
 		let v = Math.max(0, Math.min(l.pending, Number(inp.value || 0)));
-		if (v > (stock[l.item_code] || 0)) { toast(`في السيارة ${num(stock[l.item_code] || 0, 3)} فقط`, "warn"); v = Math.max(0, stock[l.item_code] || 0); }
+		if (v > (stock[l.item_code] || 0)) { toast(`في سيارتك ${num(stock[l.item_code] || 0, 3)} فقط`, "warn"); v = Math.max(0, stock[l.item_code] || 0); }
 		inp.value = qty[l.so_detail] = v;
 		upd();
 	}));
-	document.getElementById("method").onchange = (e) => { method = methodOf(e.target.value); document.getElementById("refrow").hidden = !method.needs_reference; };
+	document.getElementById("method").onchange = (e) => { method = methodOf(e.target.value); document.getElementById("refrow").hidden = !asksRef(method); };
+	const wa = document.getElementById("wa");
+	if (wa) wa.onclick = () => whatsapp(phone, `مرحبًا ${c.customer_name}، معكم مندوب التوصيل من ${P().company}. طلبيتكم في الطريق إليكم.`);
 	upd();
 	document.getElementById("save").onclick = async () => {
 		const items = o.items.filter((l) => qty[l.so_detail] > 0).map((l) => ({ so_detail: l.so_detail, item_code: l.item_code, item_name: l.item_name, qty: qty[l.so_detail], rate: l.net_rate }));
 		if (!items.length) return toast("لا توجد كميات للتسليم", "warn");
 		const t = total();
-		const paid = round2(Math.min(t, Math.max(0, Number(paidEl.value || 0))));
-		const ref = document.getElementById("ref").value.trim();
-		if (!P().allow_credit && paid < t) return toast("البيع الآجل غير مسموح", "warn");
-		if (method.needs_reference && paid > 0 && !ref) return toast("أدخل رقم الحوالة", "warn");
-		if (!confirm(`تأكيد تسليم بقيمة ${num(t)}، المدفوع ${num(paid)}؟`)) return;
+		const due = round2(t - advUsed());
+		const paid = round2(Math.max(0, Number(paidEl.value || 0)));
+		const ref = asksRef(method) ? document.getElementById("ref").value.trim() : "";
+		if (paid > due + Math.max(0, c.balance) + 0.001) return toast(`أقصى مبلغ ${num(due + Math.max(0, c.balance))}`, "warn");
+		if (!P().allow_credit && paid < due) return toast("البيع الآجل غير مسموح", "warn");
+		if (needsRef(method) && paid > 0 && !ref) return toast("أدخل رقم الحوالة", "warn");
+		if (!confirm(`تأكيد تسليم بقيمة ${num(t)}${advUsed() ? `، منها دفعة مقدمة ${num(advUsed())}` : ""}، المستلم ${num(paid)}؟`)) return;
 		const doc = await record(
 			"delivery",
-			{ customer: o.customer, sales_order: o.name, items, total: t, paid, method: method.mode_of_payment, reference: ref },
+			{ customer: o.customer, sales_order: o.name, items, total: t, paid, advance_used: advUsed(), method: method.mode_of_payment, reference: ref },
 			{ customer_name: o.customer_name, balance_after: round2((c.balance || 0) + t - paid), method_label: method.label }
 		);
 		go(`#/receipt/${doc.client_id}`);
@@ -891,7 +1026,7 @@ export function viewDay() {
 	const sum = (types, f) => docs.filter((d) => types.includes(d.type)).reduce((s, d) => s + Number(f(d) || 0), 0);
 	const byMethod = {};
 	for (const d of docs) {
-		const amt = d.type === "payment" ? d.data.amount : (d.type === "invoice" || d.type === "delivery") ? d.data.paid : 0;
+		const amt = d.type === "payment" ? d.data.amount : ["invoice", "delivery", "order"].includes(d.type) ? d.data.paid : 0;
 		if (!amt) continue;
 		const m = methodOf(d.data.method);
 		byMethod[m.mode_of_payment] = byMethod[m.mode_of_payment] || { m, amt: 0 };
@@ -902,6 +1037,11 @@ export function viewDay() {
 	const cash = Object.values(byMethod).filter((x) => x.m.type === "cash").reduce((s, x) => s + x.amt, 0);
 	const transfers = Object.values(byMethod).filter((x) => x.m.type !== "cash").reduce((s, x) => s + x.amt, 0);
 	const visits = docs.filter((d) => d.type === "visit");
+	const cs = cashSummary();
+	const expenses = sum(["expense"], (d) => d.data.amount);
+	const refunds = sum(["return"], (d) => d.data.refund);
+	const rate = Number(P().commission_rate || 0);
+	const commission = round2(((sum(["invoice"], (d) => d.data.total) + sum(["order"], (d) => d.data.total) - sum(["return"], (d) => d.data.total)) * rate) / 100);
 	shell(
 		`ملخص اليوم ${today()}`,
 		`<div class="card">
@@ -913,8 +1053,14 @@ export function viewDay() {
 			<div class="row"><span>الزيارات</span><span>${visits.length} (بلا بيع ${visits.filter((d) => d.data.outcome !== "Sale").length})</span></div></div>
 		<h3>المال معك</h3>
 		<div class="card">${Object.values(byMethod).map((x) => `<div class="row"><span>${x.m.type === "cash" ? "💵" : "🏦"} ${esc(x.m.label)}</span><b>${moneyHtml(x.amt)}</b></div>`).join("") || `<div class="row muted">لا مقبوضات اليوم</div>`}
-			<div class="row big"><span>نقد للتسليم</span><b>${moneyHtml(cash)}</b></div>
-			${transfers ? `<div class="row"><span>حوالات (في الحسابات)</span><b>${moneyHtml(transfers)}</b></div>` : ""}</div>
+			${transfers ? `<div class="row"><span>حوالات (وصلت للحسابات مباشرة)</span><b>${moneyHtml(transfers)}</b></div>` : ""}
+			${expenses ? `<div class="row"><span>⛽ مصاريف دفعتها</span><span class="debt">− ${moneyHtml(expenses)}</span></div>` : ""}
+			${refunds ? `<div class="row"><span>↩️ نقد أعدته للعملاء</span><span class="debt">− ${moneyHtml(refunds)}</span></div>` : ""}
+			<div class="row big"><span>نقد اليوم</span><b>${moneyHtml(cash - expenses - refunds)}</b></div>
+			${cs.own ? `<div class="row"><span>كل النقد في عهدتك الآن</span><b>${moneyHtml(cs.inHand)}</b></div>` : ""}</div>
+		${cs.own ? `<a class="btn wide" href="#/money">👛 تسليم النقد للمستودع / المحاسب</a>` : ""}
+		${rate ? `<div class="card"><div class="row"><span>عمولتك التقديرية اليوم (${num(rate)}%)</span><b>${moneyHtml(commission)}</b></div>
+			<p class="muted small">تُحسب نهائيًا في النظام من صافي المبيعات بعد الحسومات والمرتجعات.</p></div>` : ""}
 		${pendingCount() ? `<div class="alert red">${pendingCount()} عملية لم تُرسل بعد. زامن قبل التسوية مع المدير.</div>` : ""}
 		<a class="btn wide" href="#/history">📋 كل عمليات اليوم</a>
 		${P().warehouse ? `<a class="btn wide ghost" href="#/stock">🚚 مخزون السيارة للجرد</a>` : ""}`
@@ -956,20 +1102,36 @@ function receiptModel(d) {
 		if (d.data.discount_amount) rows.push(["الحسم", money(d.data.discount_amount)]);
 		rows.push(["الإجمالي", money(d.data.total), true]);
 		if (d.type !== "order") {
+			if (d.data.advance_used) rows.push(["دفعة مقدمة سابقة", money(d.data.advance_used)]);
 			rows.push([`المدفوع${d.method_label ? ` (${d.method_label})` : ""}`, money(d.data.paid)]);
-			rows.push(["المتبقي", money(d.data.total - d.data.paid)]);
-		} else rows.push(["تاريخ التسليم", d.data.delivery_date]);
+			const left = round2(d.data.total - (d.data.advance_used || 0) - d.data.paid);
+			rows.push(left < 0 ? ["منها عن الرصيد السابق", money(-left)] : ["المتبقي من هذه الفاتورة", money(left)]);
+		} else {
+			if (d.data.paid) rows.push([`دفعة مقدمة${d.method_label ? ` (${d.method_label})` : ""}`, money(d.data.paid)], ["المتبقي عند التسليم", money(d.data.total - d.data.paid)]);
+			rows.push(["موعد التسليم المتوقع", d.data.delivery_date]);
+		}
 	} else if (d.type === "return") {
 		table = { cols: [{ label: "الصنف", x: 0 }, { label: "الكمية", x: 0.55 }, { label: "المبلغ", x: 1, align: "left" }],
 			rows: lines.map((l) => [String(l.item_name || l.item_code).slice(0, 22), num(l.qty, 3), num(l.qty * l.net_rate)]) };
 		rows.push(["قيمة المرتجع", money(d.data.total), true], ["من فاتورة", d.against_label || d.data.against || ""], ["السبب", d.data.reason || ""]);
+		if (d.data.refund) rows.push(["أُعيد للعميل نقدًا", money(d.data.refund)]);
+	} else if (d.type === "load_request" || d.type === "unload") {
+		table = { cols: [{ label: "الصنف", x: 0 }, { label: "الكمية", x: 1, align: "left" }], rows: lines.map((l) => [String(l.item_name || l.item_code).slice(0, 30), num(l.qty, 3)]) };
+		if (d.data.date) rows.push(["مطلوب ليوم", d.data.date]);
+		if (d.data.notes) rows.push(["ملاحظة", d.data.notes]);
+	} else if (d.type === "expense") {
+		rows.push(["المصروف", d.data.expense_type], ["المبلغ", money(d.data.amount), true]);
+		if (d.data.notes) rows.push(["ملاحظة", d.data.notes]);
+	} else if (d.type === "handover") {
+		rows.push(["المبلغ المسلَّم", money(d.data.amount), true], ["الحالة", d.status === "synced" ? "بانتظار تأكيد المستلم" : "بانتظار الإرسال"]);
 	} else if (d.type === "payment") {
 		rows.push(["المبلغ المستلم", money(d.data.amount), true], ["طريقة الدفع", d.method_label || ""]);
 		if (d.data.reference) rows.push(["رقم الحوالة", d.data.reference]);
 	} else if (d.type === "visit") rows.push(["النتيجة", d.data.outcome === "Closed" ? "المحل مغلق" : "لا يوجد طلب"]);
 	if (d.balance_after != null) rows.push(["رصيدكم الحالي", money(d.balance_after), true]);
-	return { title: p.company, subtitle: [title, d.time, `العميل: ${d.customer_name || ""}`, `المندوب: ${p.full_name}`], table, rows,
-		footer: d.type === "order" ? "ستُجهَّز طلبيتكم من المستودع" : "شكرًا لتعاملكم معنا" };
+	const internal = ["load_request", "unload", "expense", "handover"].includes(d.type);
+	return { title: p.company, subtitle: [title, d.time, ...(internal ? [] : [`العميل: ${d.customer_name || ""}`]), `المندوب: ${p.full_name}`], table, rows, internal,
+		footer: d.type === "order" ? `ستُجهَّز طلبيتكم وتصلكم بتاريخ ${d.data.delivery_date}` : internal ? "" : "شكرًا لتعاملكم معنا" };
 }
 
 function receiptText(d) {
@@ -985,7 +1147,7 @@ export function viewReceipt(cid) {
 	const d = S.docs.find((x) => x.client_id === cid);
 	if (!d) return go("#/");
 	const m = receiptModel(d);
-	const c = customerList().find((x) => isCustomerOf(x, d.data)) || customerList().find((x) => x.name === d.data.customer);
+	const c = m.internal ? null : customerList().find((x) => isCustomerOf(x, d.data)) || customerList().find((x) => x.name === d.data.customer);
 	const phone = intlPhone(c?.mobile, P().country_code);
 	shell(
 		"الإيصال",
@@ -996,15 +1158,218 @@ export function viewReceipt(cid) {
 			<p class="r-foot">${esc(m.footer)}</p></div>
 		<p class="center-text"><span class="st ${d.status}">${STATUS_AR[d.status] || d.status}</span>${d.error ? `<br><small class="error">${esc(d.error)}</small>` : ""}</p>
 		<div class="actions">
-			<button class="btn" id="wa" ${phone ? "" : "disabled"}>💬 واتساب العميل</button>
+			${m.internal ? "" : `<button class="btn" id="wa" ${phone ? "" : "disabled"}>💬 واتساب العميل</button>`}
 			<button class="btn" id="img">🖼️ مشاركة صورة</button>
 			<button class="btn" data-action="print">🖨️ طباعة</button>
 		</div>
-		${!phone ? `<p class="muted small center-text">لا يوجد رقم للعميل. أضفه من «تعديل» ليفتح واتساب مباشرة.</p>` : ""}
+		${!phone && !m.internal ? `<p class="muted small center-text">لا يوجد رقم للعميل. أضفه من «تعديل» ليفتح واتساب مباشرة.</p>` : ""}
 		<a class="btn primary wide" href="${c ? `#/customer/${enc(c.key)}` : "#/"}">تم</a>`
 	);
-	document.getElementById("wa").onclick = () => whatsapp(phone, receiptText(d));
+	if (!m.internal) document.getElementById("wa").onclick = () => whatsapp(phone, receiptText(d));
 	document.getElementById("img").onclick = async () => shareImage(await receiptPng(m), `${d.receipt_no}.png`, receiptText(d).split("\n")[1]);
+}
+
+// --- van: load request, unload --------------------------------------------------------------------
+
+const REQ_STATUS = (r) => (r.local ? (r.local === "synced" ? "أُرسل للمستودع" : STATUS_AR[r.local]) : r.done_pct >= 100 ? "تم ✅" : r.done_pct > 0 ? "نُفّذ جزئيًا" : "بانتظار المستودع");
+
+function requestList(kind) {
+	const list = stockRequests().filter((r) => r.kind === kind).slice(0, 10);
+	if (!list.length) return "";
+	return `<h3>${kind === "Load" ? "طلبات التحميل السابقة" : "التفريغات السابقة"}</h3><ul class="list">${list.map((r) => `<li><details><summary class="li">
+		<div><b><bdi>${esc(r.receipt_no || r.name)}</bdi></b><small>${esc(r.date)}${kind === "Load" ? ` · ليوم ${esc(r.for_date)}` : ""} · ${r.items.length} صنف</small></div>
+		<span class="st ${r.done_pct >= 100 ? "synced" : "pending"}">${REQ_STATUS(r)}</span></summary>
+		<ul class="sub">${r.items.map((l) => `<li>${esc(l.item_name || l.item_code)}: ${num(l.qty, 3)}${l.done && l.done < l.qty ? ` (وصل ${num(l.done, 3)})` : ""}</li>`).join("")}</ul></details></li>`).join("")}</ul>`;
+}
+
+// One screen for both: quantities per item, a search, and quick fills.
+function stockRequestView(kind) {
+	const p = P();
+	if (!p.allow_stock_requests) return go("#/");
+	const load = kind === "Load";
+	const van = vanQty();
+	const sold = soldToday();
+	const qty = {};
+	const items = sellable().filter((i) => i.is_stock_item && (load || (van[i.item_code] || 0) > 0));
+	shell(
+		load ? "طلب تحميل للسيارة" : "تفريغ السيارة للمستودع",
+		`<p class="muted">${load ? "اطلب اليوم ما تحتاجه غدًا، فيجهّزه أمين المستودع قبل وصولك." : "سجّل ما تعيده للمستودع. يستلمه أمين المستودع ويعدّه، ثم يخرج من عهدتك."}</p>
+		${load ? `<label class="field"><span>مطلوب ليوم</span><input id="rdate" type="date" value="${addDays(1)}" min="${today()}"></label>
+			<div class="actions"><button class="btn" id="fill-sold">↺ ما بعته اليوم</button><button class="btn" id="fill-low">⚠️ الأصناف الناقصة</button></div>`
+			: `<div class="actions"><button class="btn" id="fill-all">📤 تفريغ كل السيارة</button></div>`}
+		<div class="search"><input id="q" type="search" placeholder="ابحث عن صنف" autocomplete="off"></div>
+		<ul class="list" id="rlist"></ul>
+		<label class="field"><span>ملاحظة للمستودع</span><input id="rnotes" type="text" maxlength="140"></label>
+		<div class="card"><div class="row big"><span>عدد الأصناف</span><b id="rcount">0</b></div></div>
+		<button class="btn primary wide big" id="save">${load ? "إرسال الطلب للمستودع" : "تسجيل التفريغ"}</button>
+		${requestList(kind)}`
+	);
+	const draw = () => {
+		const q = document.getElementById("q").value.trim().toLowerCase();
+		const rows = items.filter((i) => !q || i.item_name.toLowerCase().includes(q) || i.item_code.toLowerCase().includes(q))
+			.sort((a, b) => (qty[b.item_code] ? 1 : 0) - (qty[a.item_code] ? 1 : 0)).slice(0, 80);
+		document.getElementById("rlist").innerHTML = rows.map((i) => `<li class="line"><div class="ln-name"><b>${esc(i.item_name)}</b>
+			<small>🚚 ${num(van[i.item_code] || 0, 3)}${load && i.wh_qty != null ? ` · 🏬 ${num(i.wh_qty, 3)}` : ""}${sold[i.item_code] ? ` · بعت اليوم ${num(sold[i.item_code], 3)}` : ""}</small></div>
+			<input type="number" inputmode="decimal" min="0" step="any" placeholder="0" data-r="${esc(i.item_code)}" value="${qty[i.item_code] || ""}"></li>`).join("")
+			|| `<li class="muted center-text">${load ? "لا توجد أصناف" : "السيارة فارغة"}</li>`;
+		document.getElementById("rcount").textContent = Object.values(qty).filter((v) => v > 0).length;
+	};
+	document.getElementById("rlist").onchange = (e) => {
+		const inp = e.target.closest("input[data-r]");
+		if (!inp) return;
+		let v = Math.max(0, Number(inp.value || 0));
+		const have = van[inp.dataset.r] || 0;
+		if (!load && v > have) { toast(`في السيارة ${num(have, 3)} فقط`, "warn"); v = have; inp.value = v; }
+		qty[inp.dataset.r] = v;
+		document.getElementById("rcount").textContent = Object.values(qty).filter((x) => x > 0).length;
+	};
+	document.getElementById("q").oninput = draw;
+	const fill = (f) => { for (const i of items) { const v = f(i); if (v > 0) qty[i.item_code] = round2(v); } draw(); };
+	const low = Number(p.low_stock_qty ?? 5);
+	if (load) {
+		document.getElementById("fill-sold").onclick = () => (Object.keys(sold).length ? fill((i) => sold[i.item_code] || 0) : toast("لم تبع شيئًا اليوم بعد", "warn"));
+		document.getElementById("fill-low").onclick = () => fill((i) => ((van[i.item_code] || 0) <= low ? low * 2 - (van[i.item_code] || 0) : 0));
+	} else document.getElementById("fill-all").onclick = () => fill((i) => van[i.item_code] || 0);
+	document.getElementById("save").onclick = async () => {
+		const lines = items.filter((i) => qty[i.item_code] > 0).map((i) => ({ item_code: i.item_code, item_name: i.item_name, qty: qty[i.item_code] }));
+		if (!lines.length) return toast("أدخل كمية لصنف واحد على الأقل", "warn");
+		const date = load ? document.getElementById("rdate").value : null;
+		if (!confirm(load ? `إرسال طلب تحميل (${lines.length} صنف) ليوم ${date}؟` : `تفريغ ${lines.length} صنف من السيارة للمستودع؟`)) return;
+		const doc = await record(load ? "load_request" : "unload", { items: lines, ...(load ? { date } : {}), notes: document.getElementById("rnotes").value.trim() }, {});
+		go(`#/receipt/${doc.client_id}`);
+	};
+	draw();
+}
+
+export const viewLoad = () => stockRequestView("Load");
+export const viewUnload = () => stockRequestView("Unload");
+
+// --- money: cash held, handover, expenses -------------------------------------------------------------
+
+export function viewMoney() {
+	const cs = cashSummary();
+	const docs = todayDocs();
+	const sum = (type, f) => docs.filter((d) => d.type === type).reduce((s, d) => s + Number(f(d.data) || 0), 0);
+	const handovers = S.docs.filter((d) => d.type === "handover").slice(0, 8);
+	if (!cs.own)
+		return shell("المال معي", `<div class="alert">لا يوجد صندوق نقد خاص بك في النظام، لذلك لا يمكن حساب عهدتك.
+			اطلب من المدير أن يضع لك حسابًا نقديًا خاصًا في ملف المندوب (قسم المال).</div><a class="btn wide" href="#/day">📊 ملخص اليوم</a>`);
+	shell(
+		"المال معي",
+		`<div class="card">
+			<div class="row big"><span>معك نقدًا الآن</span><b>${moneyHtml(cs.inHand)}</b></div>
+			${cs.pending ? `<div class="row"><span>سلّمته وبانتظار التأكيد</span><span>${moneyHtml(cs.pending)}</span></div>` : ""}
+			<div class="row muted"><span>تحصيل نقدي اليوم</span><span>${moneyHtml(sum("payment", (d) => d.amount) + sum("invoice", (d) => d.paid) + sum("delivery", (d) => d.paid))}</span></div>
+			${P().allow_expenses ? `<div class="row muted"><span>مصاريف اليوم</span><span>${moneyHtml(sum("expense", (d) => d.amount))}</span></div>` : ""}
+		</div>
+		<p class="muted small">هذا المال في عهدتك حتى تسلّمه ويؤكد المستلم (المحاسب أو صاحب المستودع) أنه استلمه.</p>
+		${cs.canHandOver ? `<h3>تسليم النقد</h3>
+			<label class="field"><span>المبلغ الذي تسلّمه</span><input id="amount" type="number" inputmode="decimal" min="0" step="any" value="${cs.inHand > 0 ? cs.inHand : ""}"></label>
+			<label class="field"><span>ملاحظة</span><input id="notes" type="text" maxlength="140" placeholder="مثال: سلّمت لأبو أحمد"></label>
+			<button class="btn primary wide big" id="save">تسجيل التسليم</button>`
+			: `<p class="muted">لم يحدد المدير الصندوق الذي تسلّم له النقد.</p>`}
+		${P().allow_expenses ? `<a class="btn wide ghost" href="#/expense">⛽ تسجيل مصروف</a>` : ""}
+		${cs.list.length || handovers.length ? `<h3>التسليمات</h3><ul class="list">
+			${cs.list.filter((h) => !handovers.some((d) => d.client_id === h.client_id)).map((h) => `<li><div class="li"><div><b>${moneyHtml(h.amount)}</b><small>${esc(h.date)}</small></div><span class="st pending">بانتظار التأكيد</span></div></li>`).join("")}
+			${handovers.map((d) => `<li><a href="#/receipt/${d.client_id}"><div><b>${moneyHtml(d.data.amount)}</b><small>${esc(d.time.slice(0, 16))}</small></div>
+				<span class="st ${d.status}">${d.status === "synced" ? (cs.list.some((h) => h.client_id === d.client_id) ? "بانتظار التأكيد" : "تم الاستلام ✅") : STATUS_AR[d.status]}</span></a></li>`).join("")}</ul>` : ""}`
+	);
+	const save = document.getElementById("save");
+	if (save) save.onclick = async () => {
+		const amount = round2(Number(document.getElementById("amount").value || 0));
+		if (amount <= 0) return toast("أدخل المبلغ", "warn");
+		if (amount > cs.inHand + 0.001) return toast(`معك ${num(cs.inHand)} فقط`, "warn");
+		if (!confirm(`تسليم ${num(amount)} نقدًا؟ يبقى في عهدتك حتى يؤكد المستلم.`)) return;
+		const doc = await record("handover", { amount, notes: document.getElementById("notes").value.trim() }, {});
+		go(`#/receipt/${doc.client_id}`);
+	};
+}
+
+// Shrink a camera photo to a small JPEG (data URL) so it fits in the outbox.
+function shrinkPhoto(file, max = 1280) {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => {
+			const k = Math.min(1, max / Math.max(img.width, img.height));
+			const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+			c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+			URL.revokeObjectURL(img.src);
+			resolve(c.toDataURL("image/jpeg", 0.7));
+		};
+		img.onerror = reject;
+		img.src = URL.createObjectURL(file);
+	});
+}
+
+export function viewExpense() {
+	const types = P().expense_types || [];
+	if (!P().allow_expenses || !types.length) return go("#/");
+	let type = types[0];
+	let photo = null;
+	shell(
+		"مصروف",
+		`<p class="muted">مصروف دفعته من المال الذي معك. يُخصم من عهدتك.</p>
+		<div class="choices" id="types">${types.map((t, i) => `<button class="choice ${i ? "" : "selected"}" data-t="${i}">${esc(t.expense_type)}</button>`).join("")}</div>
+		<label class="field"><span>المبلغ</span><input id="amount" type="number" inputmode="decimal" min="0" step="any"></label>
+		<p class="muted small" id="limit"></p>
+		<label class="field"><span>ملاحظة</span><input id="notes" type="text" maxlength="140" placeholder="مثال: 20 لتر بنزين"></label>
+		<label class="field"><span id="photolabel">صورة الفاتورة</span><input id="photo" type="file" accept="image/*" capture="environment"></label>
+		<img id="preview" class="hero" hidden alt="">
+		<button class="btn primary wide big" id="save">حفظ المصروف</button>`
+	);
+	const setType = (i) => {
+		type = types[i];
+		document.querySelectorAll("#types .choice").forEach((b) => b.classList.toggle("selected", Number(b.dataset.t) === Number(i)));
+		document.getElementById("limit").textContent = type.max_amount ? `الحد الأقصى: ${money(type.max_amount)}` : "";
+		document.getElementById("photolabel").textContent = type.needs_photo ? "صورة الفاتورة (مطلوبة)" : "صورة الفاتورة (اختياري)";
+	};
+	document.getElementById("types").onclick = (e) => { const b = e.target.closest(".choice"); if (b) setType(b.dataset.t); };
+	setType(0);
+	document.getElementById("photo").onchange = async (e) => {
+		const f = e.target.files[0];
+		if (!f) return;
+		try {
+			photo = await shrinkPhoto(f);
+			const pv = document.getElementById("preview");
+			pv.src = photo;
+			pv.hidden = false;
+		} catch (err) {
+			toast("تعذر قراءة الصورة", "warn");
+		}
+	};
+	document.getElementById("save").onclick = async () => {
+		const amount = round2(Number(document.getElementById("amount").value || 0));
+		if (amount <= 0) return toast("أدخل المبلغ", "warn");
+		if (type.max_amount && amount > type.max_amount) return toast(`الحد الأقصى ${num(type.max_amount)}`, "warn");
+		if (type.needs_photo && !photo) return toast("صوّر الفاتورة أولًا", "warn");
+		if (!confirm(`حفظ مصروف ${type.expense_type} بمبلغ ${num(amount)}؟`)) return;
+		const doc = await record("expense", { expense_type: type.expense_type, amount, notes: document.getElementById("notes").value.trim(), photo }, {});
+		go(`#/receipt/${doc.client_id}`);
+	};
+}
+
+// --- orders I took --------------------------------------------------------------------------------------
+
+function orderState(o) {
+	if (o.local) return [o.local === "synced" ? "وصلت للمستودع" : STATUS_AR[o.local], "pending"];
+	if (o.status === "Cancelled" || o.status === "Closed") return ["ملغاة / مغلقة", "failed"];
+	if (o.delivered_pct >= 100) return ["سُلّمت ✅", "synced"];
+	if (o.delivered_pct > 0) return ["سُلّمت جزئيًا", "pending"];
+	return [o.stage === "Loaded" ? "في سيارة التوصيل 🚚" : o.stage === "Preparing" ? "قيد التجهيز" : "بانتظار المستودع", "pending"];
+}
+
+export function viewMyOrders() {
+	const list = myOrders();
+	shell(
+		"طلبياتي",
+		`<ul class="list">${list.map((o) => {
+			const [label, cls] = orderState(o);
+			return `<li><div class="li"><div><b>${esc(o.customer_name)}</b>
+				<small><bdi>${esc(o.receipt_no || o.name || "")}</bdi> · 📅 ${esc(o.delivery_date || "")}${o.delivery_rep ? ` · 🚚 ${esc(o.delivery_rep)}` : ""}${o.advance_left ? ` · مقدّم ${moneyHtml(o.advance_left)}` : ""}</small></div>
+				<div class="end"><b>${moneyHtml(o.total)}</b><span class="st ${cls}">${label}</span></div></div></li>`;
+		}).join("") || `<li class="muted center-text">لا توجد طلبيات</li>`}</ul>
+		<p class="muted small center-text">تتحدث الحالة عند كل مزامنة.</p>`
+	);
 }
 
 // --- settings ---------------------------------------------------------------------------------------

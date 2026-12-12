@@ -122,11 +122,11 @@ function setOnline(v) {
 // --- local data --------------------------------------------------------------------------------
 
 export async function load() {
-	const [boot, items, customers, deliveries, outbox, docs, lastSyncOk, csrf] = await Promise.all([
+	const [boot, items, customers, deliveries, outbox, docs, lastSyncOk, csrf, seenDeliveries] = await Promise.all([
 		db.kv("boot"), db.all("items"), db.all("customers"), db.kv("deliveries"),
-		db.all("outbox"), db.all("docs"), db.kv("lastSyncOk"), db.kv("csrf"),
+		db.all("outbox"), db.all("docs"), db.kv("lastSyncOk"), db.kv("csrf"), db.kv("seenDeliveries"),
 	]);
-	Object.assign(S, { boot, items, customers, deliveries: deliveries || [], outbox, docs, lastSyncOk, csrf });
+	Object.assign(S, { boot, items, customers, deliveries: deliveries || [], outbox, docs, lastSyncOk, csrf, seenDeliveries: seenDeliveries || [] });
 	S.outbox.sort((a, b) => a.seq - b.seq);
 	S.docs.sort((a, b) => (a.time < b.time ? 1 : -1));
 }
@@ -252,15 +252,76 @@ export const problemCount = () => S.outbox.filter((o) => o.status === "conflict"
 
 const ops = (type) => S.outbox.filter((o) => o.op.type === type).map((o) => o.op);
 
-// Van stock: snapshot - invoices - deliveries + returns into the van.
+// Van stock: snapshot - invoices - deliveries + returns into the van - unloads not yet
+// received by the warehouse (they left the van already).
 export function vanQty() {
 	const q = {};
+	const add = (code, n) => (q[code] = (q[code] || 0) + n);
 	for (const it of S.items) q[it.item_code] = Number(it.qty || 0);
-	for (const op of [...ops("invoice"), ...ops("delivery")])
-		for (const l of op.data.items) q[l.item_code] = (q[l.item_code] || 0) - Number(l.qty);
-	if (P().returns_to_van)
-		for (const op of ops("return")) for (const l of op.data.items) q[l.item_code] = (q[l.item_code] || 0) + Number(l.qty);
+	for (const op of [...ops("invoice"), ...ops("delivery"), ...ops("unload")]) for (const l of op.data.items) add(l.item_code, -Number(l.qty));
+	if (P().returns_to_van) for (const op of ops("return")) for (const l of op.data.items) add(l.item_code, Number(l.qty));
+	for (const r of S.boot.stock_requests || [])
+		if (r.kind === "Unload" && !["Stopped", "Cancelled"].includes(r.status)) for (const l of r.items) add(l.item_code, -Math.max(0, l.qty - l.done));
 	return q;
+}
+
+// Quantities sold today per item (invoices and deliveries), e.g. to refill the van.
+export function soldToday() {
+	const q = {};
+	for (const d of todayDocs()) if (d.type === "invoice" || d.type === "delivery") for (const l of d.data.items) q[l.item_code] = (q[l.item_code] || 0) + Number(l.qty);
+	return q;
+}
+
+// Route: the profile's route, with days the rep changed on this device (latest change wins).
+export function routeStops() {
+	const changed = {};
+	for (const op of ops("route_day")) changed[op.data.day] = op.data.customers.map((c) => ({ ...c, day: op.data.day }));
+	const base = (P().route || []).filter((r) => !changed[r.day]);
+	return [...base, ...Object.values(changed).flat()];
+}
+
+// Money: cash the rep holds = his cash box on the server + cash in/out recorded here.
+const isCash = (mode) => methodOf(mode).type === "cash";
+export function cashSummary() {
+	const m = S.boot.money || { held: 0, pending_handovers: [] };
+	let cashIn = 0, out = 0, handed = 0;
+	for (const o of S.outbox) {
+		const d = o.op.data;
+		const t = o.op.type;
+		if (["invoice", "delivery", "order"].includes(t) && d.paid && isCash(d.method)) cashIn += Number(d.paid);
+		else if (t === "payment" && isCash(d.method)) cashIn += Number(d.amount);
+		else if (t === "expense") out += Number(d.amount);
+		else if (t === "return" && d.refund) out += Number(d.refund);
+		else if (t === "handover" && o.status !== "synced") handed += Number(d.amount);
+	}
+	const pending = round2(m.pending_handovers.reduce((s, h) => s + h.amount, 0) + handed);
+	const held = round2(Number(m.held || 0) + cashIn - out);
+	return { held, pending, inHand: round2(held - pending), own: !!m.own_cash_box, canHandOver: !!m.can_hand_over, list: m.pending_handovers };
+}
+
+// Orders this rep took: from the server, plus those recorded here and not yet in the snapshot.
+export function myOrders() {
+	const list = [...(S.boot.my_orders || [])];
+	const known = new Set(list.map((o) => o.client_id).filter(Boolean));
+	for (const o of S.outbox)
+		if (o.op.type === "order" && !known.has(o.client_id)) {
+			const d = S.docs.find((x) => x.client_id === o.client_id);
+			list.unshift({ name: null, client_id: o.client_id, receipt_no: o.op.receipt_no, customer_name: d?.customer_name || "", date: o.op.client_time.slice(0, 10),
+				delivery_date: o.op.data.delivery_date, total: o.op.data.total, advance_left: Number(o.op.data.paid || 0), local: o.status });
+		}
+	return list;
+}
+
+// Van requests: from the server, plus those recorded here and not yet in the snapshot.
+export function stockRequests() {
+	const list = [...(S.boot.stock_requests || [])];
+	const known = new Set(list.map((r) => r.client_id).filter(Boolean));
+	for (const o of S.outbox)
+		if ((o.op.type === "load_request" || o.op.type === "unload") && !known.has(o.client_id))
+			list.unshift({ name: null, client_id: o.client_id, receipt_no: o.op.receipt_no, kind: o.op.type === "unload" ? "Unload" : "Load",
+				date: o.op.client_time.slice(0, 10), for_date: o.op.data.date || o.op.client_time.slice(0, 10), status: "local", done_pct: 0,
+				items: o.op.data.items.map((l) => ({ ...l, done: 0 })), local: o.status });
+	return list;
 }
 
 export const sellable = () => S.items.filter((i) => !i.is_template);
@@ -295,7 +356,8 @@ export function customerList() {
 		if (!c) continue;
 		if (o.op.type === "invoice" || o.op.type === "delivery") c.balance = round2(c.balance + Number(d.total) - Number(d.paid || 0));
 		else if (o.op.type === "payment") c.balance = round2(c.balance - Number(d.amount));
-		else if (o.op.type === "return") c.balance = round2(c.balance - Number(d.total));
+		else if (o.op.type === "order" && d.paid) c.balance = round2(c.balance - Number(d.paid));
+		else if (o.op.type === "return") c.balance = round2(c.balance - Number(d.total) + Number(d.refund || 0));
 		else if (o.op.type === "customer_update") {
 			if (d.mobile) c.mobile = d.mobile;
 			if (d.address != null) c.address = d.address;
@@ -314,9 +376,17 @@ export const customerDocs = (c) => S.docs.filter((d) => isCustomerOf(c, d.data))
 // Orders still to deliver: snapshot minus deliveries recorded here.
 export function openDeliveries() {
 	const done = {};
-	for (const op of ops("delivery")) for (const l of op.data.items) done[l.so_detail] = (done[l.so_detail] || 0) + Number(l.qty);
+	const used = {};
+	for (const op of ops("delivery")) {
+		for (const l of op.data.items) done[l.so_detail] = (done[l.so_detail] || 0) + Number(l.qty);
+		used[op.data.sales_order] = (used[op.data.sales_order] || 0) + Number(op.data.advance_used || 0);
+	}
 	return S.deliveries
-		.map((o) => ({ ...o, items: o.items.map((l) => ({ ...l, pending: round2(l.pending - (done[l.so_detail] || 0)) })).filter((l) => l.pending > 0) }))
+		.map((o) => ({
+			...o,
+			advance_left: Math.max(0, round2(Number(o.advance_left || 0) - (used[o.name] || 0))),
+			items: o.items.map((l) => ({ ...l, pending: round2(l.pending - (done[l.so_detail] || 0)) })).filter((l) => l.pending > 0),
+		}))
 		.filter((o) => o.items.length);
 }
 
@@ -376,6 +446,9 @@ export const opLines = (lines) =>
 // Methods the rep may record money with; the first is the default cash.
 export const methods = () => P().payment_methods?.length ? P().payment_methods : [{ mode_of_payment: P().mode_of_payment, label: "نقدًا", type: "cash", needs_reference: 0 }];
 export const methodOf = (mode) => methods().find((m) => m.mode_of_payment === mode) || methods()[0];
+// A transfer has a number; cash never asks for one.
+export const asksRef = (m) => m.type !== "cash";
+export const needsRef = (m) => m.type !== "cash" && !!m.needs_reference;
 
 // Drafts survive leaving the screen (and app restarts).
 export const draftKey = (mode, key) => `draft:${mode}:${key}`;

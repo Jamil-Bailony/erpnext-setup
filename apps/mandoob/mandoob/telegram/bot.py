@@ -25,6 +25,8 @@ from frappe.utils import add_to_date, cint, flt, get_url, getdate, now_datetime,
 
 TIMEOUT = 15
 MANAGER_ROLES = {"Sales Manager", "System Manager"}
+STOCK_ROLES = {"Stock Manager", "Stock User"}  # storekeepers: van load / unload requests
+CASH_ROLES = {"Accounts Manager", "Accounts User", "System Manager"}  # confirm cash handovers
 
 # Menu labels (reply keyboard). The text the user taps comes back as a message.
 M_STOCK = "📦 مخزون سيارتي"
@@ -226,8 +228,16 @@ def menu(user):
 
 
 def manager_chats():
+	return role_chats(MANAGER_ROLES)
+
+
+def role_chats(roles):
 	chats = frappe.get_all("Mandoob Telegram Chat", filters={"enabled": 1, "user": ("is", "set")}, fields=["chat_id", "user"])
-	return [c for c in chats if is_manager(c.user)]
+	return [c for c in chats if roles & set(frappe.get_roles(c.user))]
+
+
+def user_chats(user):
+	return frappe.get_all("Mandoob Telegram Chat", filters={"user": user, "enabled": 1}, pluck="chat_id") if user else []
 
 
 # --- conversation ------------------------------------------------------------------------------
@@ -297,6 +307,8 @@ def on_callback(chat, data):
 		return send(chat.chat_id, "تم الإلغاء.", keyboard=menu(user))
 	if kind in ("mrok", "mrno") and is_manager(user):
 		return decide_load(chat, arg, approve=kind == "mrok")
+	if kind == "hok" and CASH_ROLES & set(frappe.get_roles(user)):
+		return confirm_handover(chat, arg)
 
 
 def help_text(user):
@@ -306,7 +318,7 @@ def help_text(user):
 			f"{M_STOCK}: كميات سيارتك الآن",
 			f"{M_MY_SALES}: فواتيرك وتحصيلك اليوم",
 			f"{M_BALANCE}: رصيد أي عميل",
-			f"{M_LOAD}: اطلب بضاعة من المستودع (بموافقة المدير)",
+			f"{M_LOAD}: اطلب بضاعة من المستودع لتحميل السيارة",
 		]
 	if is_manager(user):
 		lines += [
@@ -488,38 +500,18 @@ def load_summary(state):
 
 
 def load_submit(chat):
+	from mandoob.sync import create_stock_request
+
 	state = get_state(chat)
 	profile = rep_profile(chat.user)
 	if state.get("flow") != "load" or not state.get("lines") or not profile:
 		return send(chat.chat_id, "لا يوجد طلب.", keyboard=menu(chat.user))
-	mr = frappe.get_doc(
-		{
-			"doctype": "Material Request",
-			"material_request_type": "Material Transfer",
-			"company": profile.company,
-			"transaction_date": nowdate(),
-			"schedule_date": nowdate(),
-			"set_warehouse": profile.warehouse,
-			"set_from_warehouse": profile.source_warehouse,
-			"items": [
-				{
-					"item_code": l["item_code"],
-					"qty": l["qty"],
-					"schedule_date": nowdate(),
-					"warehouse": profile.warehouse,
-					"from_warehouse": profile.source_warehouse,
-				}
-				for l in state["lines"]
-			],
-		}
-	)
-	mr.flags.ignore_permissions = True
-	mr.insert()
+	try:
+		mr = create_stock_request(profile, "Load", state["lines"], add_to_date(nowdate(), days=1))
+	except frappe.ValidationError as err:
+		return send(chat.chat_id, f"تعذر إرسال الطلب: {e(str(err))}", keyboard=menu(chat.user))
 	set_state(chat, None)
-	send(chat.chat_id, f"تم إرسال طلب التحميل {e(mr.name)} للمدير ✅", keyboard=menu(chat.user))
-	text = f"🚚 <b>طلب تحميل</b> {e(mr.name)}\nمن: {e(profile.full_name or profile.user)}\n" + load_summary(state)
-	for m in manager_chats():
-		send(m.chat_id, text, inline=[[{"text": "✅ موافقة", "callback_data": f"mrok:{mr.name}"}, {"text": "❌ رفض", "callback_data": f"mrno:{mr.name}"}]])
+	send(chat.chat_id, f"تم إرسال طلب التحميل {e(mr.name)} للمستودع ✅", keyboard=menu(chat.user))
 
 
 def decide_load(chat, mr_name, approve):
@@ -595,8 +587,7 @@ def send_new_order(so_name):
 		f"التسليم: {e(so.delivery_date)} · الإجمالي: {money(so.grand_total)}\n{lines}"
 	)
 	chats = {m.chat_id for m in manager_chats()}
-	if so.mandoob_delivery_user:
-		chats |= set(frappe.get_all("Mandoob Telegram Chat", filters={"user": so.mandoob_delivery_user, "enabled": 1}, pluck="chat_id"))
+	chats |= set(user_chats(so.mandoob_delivery_user))
 	for c in chats:
 		send(c, text)
 
@@ -613,3 +604,90 @@ def send_daily_summaries():
 	for m in manager_chats():
 		send(m.chat_id, text)
 	frappe.db.set_single_value("Mandoob Settings", "last_summary_date", nowdate())
+
+
+# --- van requests, expenses, cash, orders ------------------------------------------------------------
+
+
+def _later(method, **kw):
+	if _enabled():
+		frappe.enqueue(f"mandoob.telegram.bot.{method}", queue="short", enqueue_after_commit=True, **kw)
+
+
+def notify_stock_request(mr):
+	_later("send_stock_request", mr_name=mr.name)
+
+
+def send_stock_request(mr_name):
+	mr = frappe.get_doc("Material Request", mr_name)
+	load = mr.mandoob_kind == "Load"
+	head = "🚚 <b>طلب تحميل سيارة</b>" if load else "↩️ <b>تفريغ سيارة إلى المستودع</b>"
+	lines = "\n".join(f"• {e(i.item_name)}: {money(i.qty)}" for i in mr.items[:25])
+	text = (
+		f"{head} {e(mr.name)}\nالمندوب: {e(frappe.utils.get_fullname(mr.mandoob_user))}\n"
+		+ (f"مطلوب ليوم: {e(mr.schedule_date)}\n" if load else "استلم البضاعة وعدّها ثم أنشئ التحويل.\n")
+		+ (f"ملاحظة: {e(mr.mandoob_notes)}\n" if mr.mandoob_notes else "")
+		+ f"{lines}\n<a href=\"{e(get_url(f'/app/material-request/{mr.name}'))}\">فتح الطلب ← إنشاء ← تحويل مواد</a>"
+	)
+	for c in {x.chat_id for x in role_chats(STOCK_ROLES | MANAGER_ROLES)}:
+		send(c, text)
+
+
+def notify_expense(je_name, user, expense_type, amount):
+	_later("send_expense", je_name=je_name, user=user, expense_type=expense_type, amount=amount)
+
+
+def send_expense(je_name, user, expense_type, amount):
+	text = (
+		f"⛽ <b>مصروف مندوب</b>\n{e(frappe.utils.get_fullname(user))}: {e(expense_type)} {money(amount)}\n"
+		f"<a href=\"{e(get_url(f'/app/journal-entry/{je_name}'))}\">فتح القيد</a>"
+	)
+	for m in manager_chats():
+		send(m.chat_id, text)
+
+
+def notify_handover(pe_name):
+	_later("send_handover", pe_name=pe_name)
+
+
+def send_handover(pe_name):
+	pe = frappe.get_doc("Payment Entry", pe_name)
+	text = (
+		f"💵 <b>تسليم نقد</b> {money(pe.paid_amount)}\nمن: {e(frappe.utils.get_fullname(pe.mandoob_user))}\n"
+		f"اضغط «تأكيد الاستلام» بعد عدّ المبلغ."
+	)
+	for c in {x.chat_id for x in role_chats(CASH_ROLES)}:
+		send(c, text, inline=[[{"text": "✅ تأكيد الاستلام", "callback_data": f"hok:{pe.name}"[:64]}]])
+
+
+def confirm_handover(chat, pe_name):
+	if not frappe.db.exists("Payment Entry", pe_name):
+		return send(chat.chat_id, "السند غير موجود.")
+	pe = frappe.get_doc("Payment Entry", pe_name)
+	if pe.docstatus != 0:
+		return send(chat.chat_id, f"تم تأكيد {e(pe_name)} سابقًا.")
+	pe.flags.ignore_permissions = True
+	pe.add_comment("Comment", _("Received, confirmed from Telegram by {0}").format(chat.user))
+	pe.submit()
+	send(chat.chat_id, f"تم تأكيد استلام {money(pe.paid_amount)} ✅")
+	for c in user_chats(pe.mandoob_user):
+		send(c, f"✅ تم تأكيد استلام {money(pe.paid_amount)} منك.")
+
+
+def notify_order_change(doc, method=None):
+	"""Tell the delivery rep when an order is assigned to him or loaded into his van."""
+	before = doc.get_doc_before_save()
+	if not before or not doc.mandoob_delivery_user:
+		return
+	if before.mandoob_delivery_user != doc.mandoob_delivery_user:
+		_later("send_order_note", so_name=doc.name, what="assigned")
+	elif before.mandoob_stage != doc.mandoob_stage and doc.mandoob_stage == "Loaded":
+		_later("send_order_note", so_name=doc.name, what="loaded")
+
+
+def send_order_note(so_name, what):
+	so = frappe.get_doc("Sales Order", so_name)
+	head = "📦 <b>طلبية أُسندت إليك</b>" if what == "assigned" else "🚚 <b>طلبية محمّلة في سيارتك</b>"
+	text = f"{head} {e(so.name)}\nالعميل: {e(so.customer_name)}\nالتسليم: {e(so.delivery_date)} · {money(so.grand_total)}"
+	for c in user_chats(so.mandoob_delivery_user):
+		send(c, text)

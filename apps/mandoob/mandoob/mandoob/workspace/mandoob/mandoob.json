@@ -1,0 +1,105 @@
+{
+ "app": "mandoob",
+ "charts": [],
+ "content": "[{\"id\": \"mh1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>المناديب</b></span>\", \"col\": 12}}, {\"id\": \"msc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Profiles\", \"col\": 4}}, {\"id\": \"msc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Orders from Reps\", \"col\": 4}}, {\"id\": \"msc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Van Load Requests\", \"col\": 4}}, {\"id\": \"msc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Pending Cash Handovers\", \"col\": 4}}, {\"id\": \"msc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rep Expenses List\", \"col\": 4}}, {\"id\": \"msc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sync Problems List\", \"col\": 4}}, {\"id\": \"msc6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Settlement\", \"col\": 4}}, {\"id\": \"msc7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sales Person Commission Summary\", \"col\": 4}}, {\"id\": \"msc8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Mandoob Settings\", \"col\": 4}}]",
+ "creation": "2026-12-12 10:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "truck",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Mandoob",
+ "links": [],
+ "modified": "2026-12-12 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Mandoob",
+ "name": "Mandoob",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "label": "Rep Profiles",
+   "type": "DocType",
+   "link_to": "Mandoob Profile",
+   "color": "Blue",
+   "doc_view": "List"
+  },
+  {
+   "label": "Orders from Reps",
+   "type": "DocType",
+   "link_to": "Sales Order",
+   "color": "Orange",
+   "doc_view": "List",
+   "stats_filter": "{\"mandoob_user\": [\"is\", \"set\"], \"docstatus\": 1, \"per_delivered\": [\"<\", 100], \"status\": [\"not in\", [\"Closed\", \"Completed\"]]}",
+   "format": "{} Open"
+  },
+  {
+   "label": "Van Load Requests",
+   "type": "DocType",
+   "link_to": "Material Request",
+   "color": "Purple",
+   "doc_view": "List",
+   "stats_filter": "{\"mandoob_kind\": [\"is\", \"set\"], \"docstatus\": 1, \"per_ordered\": [\"<\", 100], \"status\": [\"not in\", [\"Stopped\", \"Cancelled\"]]}",
+   "format": "{} Open"
+  },
+  {
+   "label": "Pending Cash Handovers",
+   "type": "DocType",
+   "link_to": "Payment Entry",
+   "color": "Green",
+   "doc_view": "List",
+   "stats_filter": "{\"mandoob_user\": [\"is\", \"set\"], \"payment_type\": \"Internal Transfer\", \"docstatus\": 0}",
+   "format": "{} Pending"
+  },
+  {
+   "label": "Rep Expenses List",
+   "type": "DocType",
+   "link_to": "Journal Entry",
+   "color": "Yellow",
+   "doc_view": "List",
+   "stats_filter": "{\"mandoob_user\": [\"is\", \"set\"]}",
+   "format": ""
+  },
+  {
+   "label": "Sync Problems List",
+   "type": "DocType",
+   "link_to": "Mandoob Sync Log",
+   "color": "Red",
+   "doc_view": "List",
+   "stats_filter": "{\"status\": [\"in\", [\"Conflict\", \"Failed\"]]}",
+   "format": "{} Open"
+  },
+  {
+   "label": "Daily Settlement",
+   "type": "Report",
+   "link_to": "Mandoob Daily Settlement",
+   "color": "Cyan",
+   "doc_view": ""
+  },
+  {
+   "label": "Sales Person Commission Summary",
+   "type": "Report",
+   "link_to": "Sales Person Commission Summary",
+   "color": "Pink",
+   "doc_view": ""
+  },
+  {
+   "label": "Mandoob Settings",
+   "type": "DocType",
+   "link_to": "Mandoob Settings",
+   "color": "Grey",
+   "doc_view": ""
+  }
+ ],
+ "standard": 1,
+ "title": "Mandoob",
+ "type": "Workspace"
+}

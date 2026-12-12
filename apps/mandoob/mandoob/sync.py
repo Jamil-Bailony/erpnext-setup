@@ -23,6 +23,15 @@ Operation data (all amounts in company currency, rates already rounded on the de
   customer         customer_name, mobile, address, lat, lng
   customer_update  customer, mobile, address, lat, lng
   visit            customer, outcome, reason, notes, lat, lng
+  route_day        day (Saturday..Friday), customers [{customer | customer_client_id, notes}]
+  load_request     items [{item_code, qty}], date, notes      (Material Request: warehouse -> van)
+  unload           items [{item_code, qty}], notes            (Material Request: van -> warehouse)
+  expense          expense_type, amount, notes, photo (data URL)   (Journal Entry from the rep's cash)
+  handover         amount, notes        (draft Payment Entry, Internal Transfer: the cashier submits it)
+
+Money a rep collects in cash goes to his own cash account (the account of his cash method):
+that balance is what he holds. Expenses and cash refunds are paid from it; a handover moves it
+to the main cash box once the cashier confirms (submits) it.
 """
 
 import json
@@ -41,7 +50,13 @@ OP_TYPES = {
 	"customer": "Customer",
 	"customer_update": "Customer Update",
 	"visit": "Visit",
+	"route_day": "Route",
+	"load_request": "Load Request",
+	"unload": "Unload",
+	"expense": "Expense",
+	"handover": "Cash Handover",
 }
+WEEKDAYS = ("Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 TOLERANCE = 0.05
 
 
@@ -208,6 +223,24 @@ def payment_method(profile, method=None):
 	return method, account
 
 
+def cash_account(profile):
+	"""The rep's cash box: the account of his default cash method."""
+	return payment_method(profile, profile.mode_of_payment)[1]
+
+
+def handover_account(profile):
+	return profile.handover_account or frappe.get_cached_value("Company", profile.company, "default_cash_account")
+
+
+def account_balance(account, company):
+	return flt(
+		frappe.db.sql(
+			"select sum(debit - credit) from `tabGL Entry` where account = %s and company = %s and is_cancelled = 0",
+			(account, company),
+		)[0][0]
+	)
+
+
 def _check_discounts(profile, items, discount_amount):
 	max_pct = flt(profile.max_discount_percent)
 	for row in items:
@@ -286,6 +319,18 @@ def _pay_invoice(si, amount, op, profile, device, method=None, reference=None):
 	pe.insert()
 	pe.submit()
 	return pe
+
+
+def _settle(si, paid, op, profile, device, method=None, reference=None):
+	"""Money received with an invoice: first for this invoice, the rest for older debts."""
+	paid = flt(paid)
+	if paid <= 0:
+		return
+	now = min(paid, flt(si.outstanding_amount))
+	if now > 0:
+		_pay_invoice(si, now, op, profile, device, method, reference)
+	if paid - now > 0.005:
+		_collect(si.customer, paid - now, op, profile, device, method, reference, _("Paid with {0}").format(si.name), si.posting_date)
 
 
 def _negative_stock_retry(build):
@@ -368,8 +413,8 @@ def make_invoice(op, profile, device):
 	items = d.get("items") or []
 	if not items:
 		raise SyncConflict(_("Invoice has no items"))
-	if not profile.warehouse:
-		raise SyncConflict(_("This rep has no van warehouse to sell from"))
+	if not profile.warehouse or not cint(profile.allow_van_sales):
+		raise SyncConflict(_("This rep may not sell from a van"))
 	_check_discounts(profile, items, d.get("discount_amount"))
 	paid = flt(d.get("paid"))
 
@@ -404,8 +449,7 @@ def make_invoice(op, profile, device):
 		return si
 
 	si = _negative_stock_retry(build)
-	if paid > 0:
-		_pay_invoice(si, min(paid, flt(si.outstanding_amount)), op, profile, device, d.get("method"), d.get("reference"))
+	_settle(si, paid, op, profile, device, d.get("method"), d.get("reference"))
 	return si
 
 
@@ -419,7 +463,8 @@ def make_order(op, profile, device):
 		raise SyncConflict(_("This rep has no Main Warehouse for orders"))
 	_check_discounts(profile, items, d.get("discount_amount"))
 	date = getdate(_client_time(op))
-	delivery_date = getdate(d.get("delivery_date")) if d.get("delivery_date") else add_days(date, 1)
+	lead = cint(frappe.get_cached_doc("Mandoob Settings").order_lead_days or 1)
+	delivery_date = getdate(d.get("delivery_date")) if d.get("delivery_date") else add_days(date, lead)
 	delivery_date = max(delivery_date, date)
 	so = frappe.new_doc("Sales Order")
 	so.update(
@@ -433,6 +478,8 @@ def make_order(op, profile, device):
 			"set_warehouse": profile.source_warehouse,
 			"disable_rounded_total": 1,
 			"mandoob_delivery_user": profile.default_delivery_user,
+			"mandoob_stage": "New",
+			"mandoob_notes": d.get("notes"),
 			**_trace(op, profile, device),
 		}
 	)
@@ -442,9 +489,53 @@ def make_order(op, profile, device):
 	_check_total(so, d)
 	so.insert()
 	so.submit()
-	if d.get("notes"):
-		so.add_comment("Comment", d["notes"])
+	advance = min(flt(d.get("paid")), flt(so.grand_total))
+	if advance > 0:
+		_pay_order(so, advance, op, profile, device, d.get("method"), d.get("reference"))
 	return so
+
+
+def _pay_order(so, amount, op, profile, device, method=None, reference=None):
+	"""An advance on a Sales Order; the delivery invoice uses it up automatically."""
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	mode, account = payment_method(profile, method)
+	pe = get_payment_entry("Sales Order", so.name, party_amount=amount)
+	pe.update(
+		{
+			"mode_of_payment": mode,
+			"paid_to": account,
+			"posting_date": so.transaction_date,
+			"reference_no": reference or op.get("receipt_no"),
+			"reference_date": so.transaction_date,
+			"paid_amount": amount,
+			"received_amount": amount,
+			"remarks": _("Advance on order {0}").format(so.name),
+			**_trace(op, profile, device),
+		}
+	)
+	pe.references[0].allocated_amount = amount
+	pe.setup_party_account_field()
+	pe.set_missing_values()
+	pe.paid_to = account
+	pe.insert()
+	pe.submit()
+	return pe
+
+
+def order_advance_left(so_names):
+	"""Advance paid on each order and not yet used by its invoices."""
+	if not so_names:
+		return {}
+	return dict(
+		frappe.db.sql(
+			"""select r.reference_name, sum(r.allocated_amount) from `tabPayment Entry Reference` r
+			join `tabPayment Entry` p on p.name = r.parent
+			where p.docstatus = 1 and r.reference_doctype = 'Sales Order' and r.reference_name in %s
+			group by r.reference_name""",
+			(tuple(so_names),),
+		)
+	)
 
 
 def make_delivery(op, profile, device):
@@ -461,8 +552,8 @@ def make_delivery(op, profile, device):
 		raise SyncConflict(_("Sales Order {0} is {1}").format(so_name, _(so.status)))
 	if so.mandoob_delivery_user and so.mandoob_delivery_user != profile.user:
 		raise SyncConflict(_("Sales Order {0} is assigned to {1}").format(so_name, so.mandoob_delivery_user))
-	if not profile.warehouse:
-		raise SyncConflict(_("This rep has no van warehouse to deliver from"))
+	if not profile.warehouse or not (cint(profile.allow_delivery) or profile.rep_type == "Delivery"):
+		raise SyncConflict(_("This rep may not deliver orders"))
 	qty = {r["so_detail"]: flt(r["qty"]) for r in d.get("items") or [] if flt(r.get("qty")) > 0}
 	if not qty:
 		raise SyncConflict(_("Nothing to deliver"))
@@ -503,13 +594,26 @@ def make_delivery(op, profile, device):
 		)
 		si.calculate_taxes_and_totals()
 		_check_total(si, d)
+		# Use the advance paid on this order (what the device showed as "advance"). Other credit
+		# of the customer stays in his balance.
+		si.allocate_advances_automatically = 1
+		si.set_advances()
+		mine = set(
+			frappe.get_all(
+				"Payment Entry Reference",
+				filters={"reference_doctype": "Sales Order", "reference_name": so.name, "docstatus": 1},
+				pluck="parent",
+			)
+		)
+		si.set("advances", [a for a in si.advances if a.reference_type == "Payment Entry" and a.reference_name in mine])
+		si.allocate_advances_automatically = 0  # keep this list when the invoice is saved
+		si.calculate_taxes_and_totals()
 		si.insert()
 		si.submit()
 		return si
 
 	si = _negative_stock_retry(build)
-	if paid > 0:
-		_pay_invoice(si, min(paid, flt(si.outstanding_amount)), op, profile, device, d.get("method"), d.get("reference"))
+	_settle(si, paid, op, profile, device, d.get("method"), d.get("reference"))
 	return si
 
 
@@ -585,7 +689,42 @@ def make_return(op, profile, device):
 		ret.submit()
 		return ret
 
-	return _negative_stock_retry(build)
+	refund = flt(d.get("refund"))
+	if refund > 0 and not cint(profile.allow_cash_refund):
+		raise SyncConflict(_("This rep may not refund cash"))
+	ret = _negative_stock_retry(build)
+	if refund > 0:
+		_refund(ret, min(refund, -flt(ret.grand_total)), op, profile, device)
+	return ret
+
+
+def _refund(ret, amount, op, profile, device):
+	"""Cash paid back to the customer for a return, from the rep's cash box."""
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	account = cash_account(profile)
+	ret.reload()
+	pe = get_payment_entry("Sales Invoice", ret.name, party_amount=amount)
+	pe.update(
+		{
+			"mode_of_payment": profile.mode_of_payment,
+			"paid_from": account,
+			"posting_date": ret.posting_date,
+			"reference_no": op.get("receipt_no"),
+			"reference_date": ret.posting_date,
+			"paid_amount": amount,
+			"received_amount": amount,
+			"remarks": _("Cash refund for return {0}").format(ret.name),
+			**_trace(op, profile, device),
+		}
+	)
+	pe.references[0].allocated_amount = -amount
+	pe.setup_party_account_field()
+	pe.set_missing_values()
+	pe.paid_from = account
+	pe.insert()
+	pe.submit()
+	return pe
 
 
 def make_payment(op, profile, device):
@@ -595,10 +734,14 @@ def make_payment(op, profile, device):
 	amount = flt(d.get("amount"))
 	if amount <= 0:
 		raise SyncConflict(_("Amount must be more than zero"))
-	customer = resolve_customer(d)
-	mode, account = payment_method(profile, d.get("method"))
-	posting_date = getdate(_client_time(op))
+	return _collect(
+		resolve_customer(d), amount, op, profile, device, d.get("method"), d.get("reference"),
+		d.get("notes") or _("Van collection {0}").format(op.get("receipt_no")), getdate(_client_time(op)),
+	)
 
+
+def _collect(customer, amount, op, profile, device, method, reference, remarks, posting_date):
+	mode, account = payment_method(profile, method)
 	pe = frappe.new_doc("Payment Entry")
 	pe.update(
 		{
@@ -611,9 +754,9 @@ def make_payment(op, profile, device):
 			"paid_to": account,
 			"paid_amount": amount,
 			"received_amount": amount,
-			"reference_no": d.get("reference") or op.get("receipt_no"),
+			"reference_no": reference or op.get("receipt_no"),
 			"reference_date": posting_date,
-			"remarks": d.get("notes") or _("Van collection {0}").format(op.get("receipt_no")),
+			"remarks": remarks,
 			**_trace(op, profile, device),
 		}
 	)
@@ -675,6 +818,193 @@ def make_visit(op, profile, device):
 	return visit
 
 
+def make_route_day(op, profile, device):
+	"""The rep's own list of shops for one weekday (replaces that day)."""
+	d = op.get("data") or {}
+	if not cint(profile.allow_edit_route):
+		raise SyncConflict(_("This rep may not change his route"))
+	day = d.get("day")
+	if day not in WEEKDAYS:
+		raise SyncConflict(_("Invalid day {0}").format(day))
+	doc = frappe.get_doc("Mandoob Profile", profile.name)
+	keep = [r for r in doc.route if r.day != day]
+	seen = set()
+	for row in d.get("customers") or []:
+		customer = resolve_customer(row)
+		if customer in seen:
+			continue
+		seen.add(customer)
+		keep.append(frappe._dict(day=day, customer=customer, notes=row.get("notes")))
+	order = {w: i for i, w in enumerate(WEEKDAYS)}
+	keep.sort(key=lambda r: order.get(r.day, 9))
+	doc.set("route", [{"day": r.day, "customer": r.customer, "notes": r.notes} for r in keep])
+	doc.flags.ignore_permissions = True
+	doc.save()
+	return doc
+
+
+def create_stock_request(profile, kind, lines, schedule_date=None, notes=None, trace=None):
+	"""Material Request (Material Transfer) between the main warehouse and the rep's van,
+	submitted right away so the storekeeper can prepare it: Create > Material Transfer."""
+	if not profile.warehouse or not profile.source_warehouse:
+		raise SyncConflict(_("This rep needs a Van Warehouse and a Main Warehouse"))
+	if not cint(profile.allow_stock_requests):
+		raise SyncConflict(_("This rep may not request van loads"))
+	lines = [l for l in lines or [] if flt(l.get("qty")) > 0]
+	if not lines:
+		raise SyncConflict(_("No quantities"))
+	src, dst = (profile.source_warehouse, profile.warehouse) if kind == "Load" else (profile.warehouse, profile.return_warehouse or profile.source_warehouse)
+	date = getdate(schedule_date) if schedule_date else getdate()
+	mr = frappe.new_doc("Material Request")
+	mr.update(
+		{
+			"material_request_type": "Material Transfer",
+			"company": profile.company,
+			"transaction_date": min(getdate(), date),
+			"schedule_date": max(getdate(), date),
+			"set_from_warehouse": src,
+			"set_warehouse": dst,
+			"mandoob_kind": kind,
+			**(trace or {"mandoob_user": profile.user}),
+		}
+	)
+	for l in lines:
+		mr.append(
+			"items",
+			{
+				"item_code": l["item_code"],
+				"qty": flt(l["qty"]),
+				"schedule_date": mr.schedule_date,
+				"from_warehouse": src,
+				"warehouse": dst,
+			},
+		)
+	if notes:
+		mr.mandoob_notes = notes
+	mr.flags.ignore_permissions = True
+	mr.insert()
+	mr.submit()
+	from mandoob.telegram import bot
+
+	bot.notify_stock_request(mr)
+	return mr
+
+
+def make_load_request(op, profile, device):
+	d = op.get("data") or {}
+	return create_stock_request(profile, "Load", d.get("items"), d.get("date"), d.get("notes"), _trace(op, profile, device))
+
+
+def make_unload(op, profile, device):
+	d = op.get("data") or {}
+	return create_stock_request(profile, "Unload", d.get("items"), None, d.get("notes"), _trace(op, profile, device))
+
+
+def make_expense(op, profile, device):
+	"""An expense the rep paid from his cash (fuel, repairs...): Journal Entry."""
+	d = op.get("data") or {}
+	if not cint(profile.allow_expenses):
+		raise SyncConflict(_("This rep may not record expenses"))
+	amount = flt(d.get("amount"))
+	if amount <= 0:
+		raise SyncConflict(_("Amount must be more than zero"))
+	types = frappe.get_cached_doc("Mandoob Settings").get("expense_types") or []
+	et = next((t for t in types if t.expense_type == d.get("expense_type")), None)
+	if not et:
+		raise SyncConflict(_("Unknown expense type {0}").format(d.get("expense_type")))
+	if flt(et.max_amount) and amount > flt(et.max_amount):
+		raise SyncConflict(_("{0} is above the limit {1} for {2}").format(amount, et.max_amount, et.expense_type))
+	if et.needs_photo and not d.get("photo"):
+		raise SyncConflict(_("A photo of the receipt is required for {0}").format(et.expense_type))
+	posting_date = getdate(_client_time(op))
+	remark = f"{et.expense_type}: {d.get('notes') or ''} ({op.get('receipt_no')})"
+	je = frappe.new_doc("Journal Entry")
+	je.update(
+		{
+			"voucher_type": "Cash Entry",
+			"company": profile.company,
+			"posting_date": posting_date,
+			"user_remark": remark,
+			"cheque_no": op.get("receipt_no"),
+			"cheque_date": posting_date,
+			**_trace(op, profile, device),
+		}
+	)
+	je.append("accounts", {"account": et.account, "debit_in_account_currency": amount, "cost_center": profile.cost_center})
+	je.append("accounts", {"account": cash_account(profile), "credit_in_account_currency": amount, "cost_center": profile.cost_center})
+	je.insert()
+	je.submit()
+	_attach_photo(d.get("photo"), "Journal Entry", je.name, op.get("receipt_no"))
+	from mandoob.telegram import bot
+
+	bot.notify_expense(je.name, profile.user, et.expense_type, amount)
+	return je
+
+
+def _attach_photo(data_url, doctype, name, label):
+	if not data_url or "," not in str(data_url):
+		return
+	import base64
+
+	from frappe.utils.file_manager import save_file
+
+	head, b64 = data_url.split(",", 1)
+	ext = "png" if "png" in head else "jpg"
+	try:
+		content = base64.b64decode(b64)
+	except Exception:
+		return
+	if len(content) > 3 * 1024 * 1024:
+		return
+	save_file(f"{label or 'receipt'}.{ext}", content, doctype, name, is_private=1)
+
+
+def make_handover(op, profile, device):
+	"""The rep hands cash to the main cash box. Draft Payment Entry (Internal Transfer) until
+	the cashier counts the money and submits it."""
+	d = op.get("data") or {}
+	amount = flt(d.get("amount"))
+	if amount <= 0:
+		raise SyncConflict(_("Amount must be more than zero"))
+	src, dst = cash_account(profile), handover_account(profile)
+	if not dst or src == dst:
+		raise SyncConflict(_("Set 'Hand Cash Over To' on the rep's profile (a cash account other than his own)"))
+	pending = flt(
+		frappe.db.sql(
+			"select sum(paid_amount) from `tabPayment Entry` where docstatus = 0 and payment_type = 'Internal Transfer' and paid_from = %s",
+			src,
+		)[0][0]
+	)
+	held = account_balance(src, profile.company) - pending
+	if amount > held + TOLERANCE:
+		raise SyncConflict(_("The rep holds {0} in cash, less than {1}").format(round(held, 2), amount))
+	posting_date = getdate(_client_time(op))
+	pe = frappe.new_doc("Payment Entry")
+	pe.update(
+		{
+			"payment_type": "Internal Transfer",
+			"company": profile.company,
+			"posting_date": posting_date,
+			"mode_of_payment": profile.mode_of_payment,
+			"paid_from": src,
+			"paid_to": dst,
+			"paid_amount": amount,
+			"received_amount": amount,
+			"reference_no": op.get("receipt_no"),
+			"reference_date": posting_date,
+			"remarks": _("Cash handover from {0}: {1}").format(profile.full_name or profile.user, d.get("notes") or ""),
+			**_trace(op, profile, device),
+		}
+	)
+	pe.set_missing_values()
+	pe.paid_from, pe.paid_to = src, dst
+	pe.insert()
+	from mandoob.telegram import bot
+
+	bot.notify_handover(pe.name)
+	return pe
+
+
 HANDLERS = {
 	"Invoice": make_invoice,
 	"Order": make_order,
@@ -684,4 +1014,9 @@ HANDLERS = {
 	"Customer": make_customer,
 	"Customer Update": update_customer,
 	"Visit": make_visit,
+	"Route": make_route_day,
+	"Load Request": make_load_request,
+	"Unload": make_unload,
+	"Expense": make_expense,
+	"Cash Handover": make_handover,
 }

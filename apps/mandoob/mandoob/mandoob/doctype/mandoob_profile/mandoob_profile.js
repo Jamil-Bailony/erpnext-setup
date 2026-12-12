@@ -5,6 +5,15 @@ frappe.ui.form.on("Mandoob Profile", {
 		frm.set_query("price_list", () => ({ filters: { selling: 1, enabled: 1 } }));
 		frm.set_query("account", "payment_methods", () => ({ filters: { company: frm.doc.company, is_group: 0, account_type: ["in", ["Cash", "Bank"]] } }));
 	},
+	// Sensible permissions for each kind of rep; the manager can still change them.
+	rep_type(frm) {
+		const presets = {
+			"Van Sales": { allow_van_sales: 1, allow_delivery: 0, allow_orders: 1, allow_stock_requests: 1, hide_van_stock: 0 },
+			"Order Taking": { allow_van_sales: 0, allow_delivery: 0, allow_orders: 1, allow_stock_requests: 0, hide_van_stock: 1, warehouse: null },
+			Delivery: { allow_van_sales: 0, allow_delivery: 1, allow_orders: 0, allow_sell_without_stock: 0, allow_stock_requests: 1, hide_van_stock: 0 },
+		};
+		frm.set_value(presets[frm.doc.rep_type] || {});
+	},
 	refresh(frm) {
 		if (frm.is_new()) return;
 		const transfer = (from, to) =>

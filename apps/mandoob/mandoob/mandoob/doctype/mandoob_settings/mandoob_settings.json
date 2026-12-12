@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 0,
  "creation": "2026-12-03 04:00:00.000000",
- "modified": "2026-12-07 10:00:00.000000",
+ "modified": "2026-12-12 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "doctype": "DocType",
@@ -19,6 +19,10 @@
   "max_offline_days",
   "country_code",
   "low_stock_qty",
+  "orders_section",
+  "order_lead_days",
+  "expenses_section",
+  "expense_types",
   "telegram_section",
   "telegram_enabled",
   "telegram_mode",
@@ -56,6 +60,30 @@
    "fieldtype": "Float",
    "label": "Low Stock Warning At",
    "default": "5"
+  },
+  {
+   "fieldname": "orders_section",
+   "fieldtype": "Section Break",
+   "label": "Rep Orders"
+  },
+  {
+   "fieldname": "order_lead_days",
+   "fieldtype": "Int",
+   "label": "Days Until Delivery",
+   "default": "1",
+   "description": "Suggested delivery date of a new order: today plus this many days"
+  },
+  {
+   "fieldname": "expenses_section",
+   "fieldtype": "Section Break",
+   "label": "Rep Expenses"
+  },
+  {
+   "fieldname": "expense_types",
+   "fieldtype": "Table",
+   "label": "Expense Types",
+   "options": "Mandoob Expense Type",
+   "description": "What a rep may pay from the cash he holds (fuel, repairs...). Each is posted as a Journal Entry: the expense account against the rep's cash account."
   },
   {
    "fieldname": "telegram_section",
